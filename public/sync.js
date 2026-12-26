@@ -192,6 +192,10 @@ async function boot() {
   }
   await refresh()
 }
+// Pasting the device link into a tab on the same URL only changes its fragment.
+window.addEventListener('hashchange',()=>{
+  if(location.hash.startsWith('#key=')&&!dirty)location.reload()
+})
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true}})
 window.addEventListener('online',()=>dirty?flush():refresh())
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})
