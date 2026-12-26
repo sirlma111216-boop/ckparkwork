@@ -66,6 +66,75 @@
   .reg-task { grid-template-columns: 5.3em minmax(0, 1fr); gap: 2px }
   .reg-task span:last-child { grid-column: 2; text-align: left; font-size: 12px }
 }
-@media (max-width: 620px) {
-  header nav:has(button:nth-child(6)) { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px }
+@media (max-width: 700px) {
+  .register {
+    font-size: 16px;
+    line-height: 1.5;
+    word-break: keep-all;
+  }
+  .register :is(p, small) { font-size: 14px; color: #52627b }
+  .register :is(button, input), #reg-form :is(button, input) {
+    min-height: 44px;
+    max-width: 100%;
+  }
+  .register :is(button, input):focus-visible, #reg-form :focus-visible {
+    outline: 3px solid #087266;
+    outline-offset: 2px;
+  }
+  .reg-tabs { gap: 4px; padding-bottom: 10px }
+  .reg-tabs button { font-size: 14px; padding: 6px 1px; color: #445571 }
+  .reg-tabs .on { background: #106b61; color: white }
+  .reg-tools { margin: 12px 0; gap: 8px }
+  .reg-tools input, #reg-form :is(input,textarea) { font-size: 16px }
+  .reg-tools input { flex: 1 1 145px; width: 0; min-width: 130px }
+  .reg-tools button { font-size: 14px; background: #e5f7f1; padding-inline: 10px }
+  .reg-box { padding: 8px 12px 12px; margin-top: 16px }
+  .reg-box > .bar { flex-wrap: nowrap; gap: 8px }
+  .reg-box strong { font-size: 17px; min-width: 0 }
+  .reg-box .accent { font-variant-numeric: tabular-nums }
+  .reg-box .bar button { color: #07594f; font-size: 14px; min-width: 48px }
+  .reg-timeline button { padding: 9px; font-size: 15px; line-height: 1.45 }
+  .reg-timeline .reg-next small { color: #07594f; font-weight: 700 }
+  .reg-timeline button:disabled { color: #485b76; opacity: 1 }
+  .reg-links small { flex-basis: 100% }
+  .reg-links button { text-align: left; font-size: 15px; padding-inline: 10px }
+  .reg-year { padding: 4px 8px 8px }
+  .reg-year .bar > strong { font-size: 18px }
+  .reg-line { flex-wrap: nowrap; align-items: flex-start; gap: 2px }
+  .reg-line .check {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    font-size: 16px;
+    border: 10px solid transparent;
+    border-radius: 17px;
+    box-shadow: inset 0 0 0 1.5px #798ca0;
+  }
+  .reg-line .check[aria-pressed="true"] { background-clip: padding-box; box-shadow: none }
+  .reg-line .grow { padding: 10px 4px }
+  .reg-line .strike { color: #52627b }
+  .reg-task { gap: 5px 10px; padding-block: 15px }
+  .reg-task span:first-child { font-size: 14px; font-variant-numeric: tabular-nums }
+  .reg-task span:last-child { font-size: 14px }
+  .reg-task .late { color: #ad3336 }
+  .reg-task strong { display: block; margin-top: 2px }
+  @container (max-width: 500px) {
+    .reg-timeline { grid-template-columns: 1fr; gap: 5px }
+    .reg-timeline button {
+      display: grid;
+      align-items: center;
+      grid-template-columns: minmax(0, 7.7em) minmax(0, 1fr);
+      text-align: left;
+      gap: 6px;
+      padding-inline: 8px;
+    }
+    .reg-timeline small { margin: 0; font-variant-numeric: tabular-nums }
+    .reg-task { grid-template-columns: 4.6em minmax(0, 1fr) }
+    .reg-task span:last-child { text-align: left; grid-column: 2 }
+  }
+  @container (max-width: 335px) {
+    .reg-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+    .reg-tools button { flex-grow: 1 }
+    .reg-box { padding-inline: 8px }
+  }
 }
