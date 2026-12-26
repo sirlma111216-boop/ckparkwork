@@ -28,7 +28,7 @@ function edit(i=-1,r=-1){
  if(!fresh)$('remove').onclick=()=>{
  if(!confirm(rule?'모든 회차의 반복을 삭제할까요?':'이 업무를 삭제할까요?'))return
  if(rule){db.rules[t.id]={deleted:true};for(const key in db.edits)if(key.endsWith(':'+t.id))delete db.edits[key]}
- else if(t.type==='추가')db.tasks=db.tasks.filter(x=>x.id!==t.id)
+ else if(t.type==='추가'){db.tasks=db.tasks.filter(x=>x.id!==t.id);delete db.edits[t.key];delete db.progress[t.key]}
  else db.edits[t.key]={deleted:true}
  save()
  }
@@ -75,3 +75,4 @@ render()
 
 
 function renameGroup(i){const v=prompt('구분 이름',groups[i]);if(v?.trim()){groups[i]=v.trim();db.groups=groups;save();settings()}}
+
