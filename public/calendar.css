@@ -19,8 +19,8 @@ body[data-view="2"] #side { width: 100%; max-width: 960px; margin-inline: auto }
   align-items: center;
   gap: 4px;
 }
-.month-tools { justify-content: space-between; margin: 0 4px 12px }
-.month-tools strong { font-size: 19px }
+.month-tools { flex-wrap: wrap; gap: 8px; margin: 0 4px 12px }
+.month-tools strong { font-size: 19px; margin-right: auto }
 .month-tools button, .month-back, .month-add {
   color: #065e54;
   background: #e7f5f2;
@@ -88,13 +88,48 @@ body[data-view="2"] #side { width: 100%; max-width: 960px; margin-inline: auto }
 .is-today .month-date strong, .month-index .is-today { color: white; background: #0e7366 }
 .month-holiday { font-size: 14px; overflow-wrap: anywhere }
 .month-add { width: 34px; min-height: 34px; padding: 0; font-size: 20px }
-.month-prep-title {
-  margin: 12px 0 5px;
-  padding-top: 5px;
-  color: #87540d;
+.month-prep, .month-tools .month-prep-all {
+  background: #e4e6e9;
+  color: #353d48;
+  border: 1px solid #cbd0d6;
+  border-radius: 9px;
+}
+.month-prep { margin-top: 12px }
+.month-prep-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px;
   font-size: 14px;
   font-weight: 700;
-  border-top: 1px dashed #dabc7b;
+  text-align: left;
+  word-break: keep-all;
+}
+.month-prep-toggle span {
+  font-size: 13px;
+  color: #444e59;
+  background: #fff;
+  padding: 1px 5px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.month-prep-toggle::after {
+  content: "";
+  flex: 0 0 7px;
+  height: 7px;
+  border: solid #515b68;
+  border-width: 0 2px 2px 0;
+  margin: 0 5px 4px auto;
+  transform: rotate(45deg);
+}
+.month-prep-toggle[aria-expanded="true"]::after { transform: rotate(225deg); margin-block: 4px 0 }
+.month-prep-list { padding: 0 5px 1px }
+.month-prep .month-event { background: white }
+.month-prep .event-meta { color: #515b68 }
+@media (hover:hover) {
+  .month-prep-toggle:hover, .month-tools .month-prep-all:hover { background: #d6dbe1; color: #202936 }
 }
 .month-event {
   display: block;
@@ -122,7 +157,6 @@ body[data-view="2"] #side { width: 100%; max-width: 960px; margin-inline: auto }
   color: var(--c);
 }
 .event-meta { display: block; font-size: .92em; font-weight: 500; color: #535f70; margin-top: 3px }
-.is-prep .event-meta { color: #744808 }
 .is-finished .event-name { color: #586677; text-decoration: line-through }
 .month-event:hover { outline: 2px solid var(--c); outline-offset: -2px }
 .month-back { display: block; margin: 16px auto 0 }
@@ -166,4 +200,10 @@ body[data-view="2"] #side { width: 100%; max-width: 960px; margin-inline: auto }
   }
   .month-tools strong { font-size: 17px }
   .month-tools button { font-size: 14px }
+  .month-prep-toggle { font-size: 16px; padding-inline: 10px }
+}
+@media (max-width: 470px) {
+  .month-tools { display: grid; grid-template-columns: 1fr 1fr; margin-inline: 0 }
+  .month-tools strong { grid-column: 1/-1 }
+  .month-tools button { padding-inline: 3px; word-break: keep-all }
 }
