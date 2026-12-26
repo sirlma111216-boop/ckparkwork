@@ -1,18 +1,20 @@
 class FormGrid {
   constructor(root,back,close){
     Object.assign(this,{root,back,close,worker:new Worker('forms-worker.js'),edits:new Map(),manual:[],section:'',query:'',page:0,dirty:false,working:false})
+    this.view=new SheetView(this)
   }
-  dispose(){this.auto?.dispose();clearTimeout(this.timer);this.worker.terminate()}
+  dispose(){this.view.dispose();this.auto?.dispose();clearTimeout(this.timer);this.worker.terminate()}
   request(initial){
     return new Promise((resolve,reject)=>{
       const timeout=setTimeout(()=>{this.worker.terminate();reject(Error('분석 시간이 초과됐습니다. 자료 선택 화면으로 돌아가 참고 장부를 줄여 주세요.'))},120000)
-      this.worker.onmessage=({data})=>{clearTimeout(timeout);if(data.error)reject(Error(data.error));else resolve(data.model)}
+      this.worker.onmessage=({data})=>{if(data.token)return;clearTimeout(timeout);if(data.error)reject(Error(data.error));else resolve(data.model)}
       this.worker.onerror=()=>{clearTimeout(timeout);reject(Error('작성 도구를 불러오지 못했습니다. 화면을 새로고침하세요.'))}
-      this.worker.postMessage({...initial,sheet:this.sheet||'',manual:this.manual,edits:Array.from(this.edits.values())})
+      this.worker.postMessage({...initial,preview:this.preview||'',sheet:this.sheet||'',manual:this.manual,edits:Array.from(this.edits.values())})
     })
   }
   async open(input,draftId,draft,title){
     this.input=input;this.draftId=draftId;this.title=title
+    this.sheet=input.startSheet
     if(draft){
       this.edits=new Map(draft.changes)
       this.sheet=draft.sheet
@@ -86,7 +88,7 @@ class FormGrid {
     clearTimeout(this.timer)
     this.working=true
     const position=this.root.scrollTop,prev=new Map(this.edits)
-    const oldSheet=this.sheet,oldManual=this.manual,oldModel=this.model,wasDirty=this.dirty
+    const oldSheet=this.sheet,oldManual=this.manual,oldModel=this.model,wasDirty=this.dirty,preview=this.preview
     try{
       this.root.querySelector('.fs-work').inert=true
       $('fs-progress').textContent='다시 검산 중…'
@@ -100,7 +102,7 @@ class FormGrid {
       this.root.scrollTop=position
       return true
     }catch(e){
-      this.edits=prev;this.sheet=oldSheet;this.manual=oldManual
+      this.edits=prev;this.sheet=oldSheet;this.manual=oldManual;this.preview=preview
       this.model=oldModel;this.dirty=wasDirty
       this.paint();this.root.scrollTop=position
       alert(e.message)
@@ -116,6 +118,7 @@ class FormGrid {
     return {edits,sheet:m.sheet,copyTo:m.copyTo,formulaCache:m.formulaCache,clearOnCopy:m.clearOnCopy}
   }
   paint(){
+    this.view.remember()
     const m=this.model,all=this.cells
     this.cellList=[...all.values()]
     this.pending=this.cellList.filter(c=>!c.locked&&c.suggest!==undefined&&String(c.suggest)!==String(c.value))
@@ -127,10 +130,13 @@ class FormGrid {
     const inputs=this.input.refs.map(r=>r.file.name)
     this.root.innerHTML=`<div class="fs-top">
       <button class="xl-outline" id="fs-back">${this.auto?'작성일·자료':'‹ 자료'}</button>
-      <div class="grow"><small>${esc(groups[this.input.g])} · ${this.input.day}</small><h2>${this.title}</h2></div>
+      <div class="grow"><small>${esc(groups[this.input.g])} · ${this.input.day}</small><h2 title="${esc(this.input.file.name)}">${esc(this.input.file.name)}</h2></div>
+      <div class="sh-modes"><button id="sh-native">원본 양식</button><button id="sh-tools">검산·자동 작성${issues.length?' ('+issues.length+')':''}</button></div>
       <button id="fs-close" aria-label="작성 닫기">닫기 ✕</button>
       </div>
       <div class="fs-inner fs-work${this.auto?' lk-work':''}">
+        <div id="sh-host"></div>
+        <div id="sh-support">
         ${this.recovery?'<p class="fs-tip">외부 변경 감지 · 임시 입력 사본입니다. 이 화면에서는 PC 원본에 쓰지 않습니다. 사본을 보관한 뒤 최신 장부와 대조하세요.</p>':''}
         <div class="fs-tools"><div class="grow"><strong>${this.auto?'PC 원본에 자동 저장 · ':''}${esc(this.auto?this.input.path:this.input.file.name)}</strong>
         ${this.auto?'<small>Excel에서는 이 장부를 닫아 두세요.</small>':''}
@@ -146,6 +152,7 @@ class FormGrid {
         <button id="fs-reset">${this.auto?'이전 상태로':'입력 초기화'}</button></div>
         <div id="fs-section"></div>
         <p>수식 셀과 병합된 보조 칸은 보호합니다. 제안은 원본과 금액·기간을 대조한 뒤 반영하세요. 임시 저장과 파일 생성은 이 기기에서만 처리합니다.</p>
+        </div>
       </div>
       <div class="fs-bottom"><div class="grow"><small id="fs-progress" role="status"></small>${this.auto?'<strong role="status" id="lk-state"></strong>':''}${this.flow?'<small id="flow-foot"></small>':''}</div>
       <button id="fs-save" class="${this.auto?'primary':'xl-outline'}">${this.auto?'지금 저장':'임시 저장'}</button><button id="fs-download" class="${this.auto?'xl-outline':'primary'}">${this.auto?'사본 ↓':'엑셀 내려받기 ↓'}</button></div>`
@@ -169,6 +176,7 @@ class FormGrid {
         if(!confirm('기준 시트를 바꾸면 현재 작성 중인 일보 입력은 초기화됩니다. 계속할까요?')){e.target.value=m.sheets.indexOf(m.sheet);return}
       }
       this.recalc(()=>{
+        this.preview=''
         if(reset){this.edits.clear();this.manual=[];this.dirty=false}
         this.sheet=sheet;this.resetTable()
       })
@@ -222,6 +230,7 @@ class FormGrid {
       this.recalc()
     }
     this.drawTable()
+    this.view.mount()
   }
   resetTable(){this.section='';this.query='';this.page=0}
   async apply(){

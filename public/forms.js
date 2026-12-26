@@ -34,7 +34,7 @@ const FormStudio=(()=>{
   }
   function link(r){
     if(ExcelLinks.rows.has(r.id))return btn('바로 작성',`ExcelLinks.launch('${r.id}',true)`,'xl-outline')
-    const code=codeFor(r.k)
+    const code=codeFor(r.k)||'workbook'
     return code&&SheetStore.records.has(r.id)?btn('작성',`FormStudio.open('${code}','${r.id}')`,'xl-outline'):''
   }
   function links(a){
@@ -178,7 +178,8 @@ const FormStudio=(()=>{
     if(!v?.file)throw Error('이 브라우저에 원본이 없습니다. 파일을 다시 선택하세요.')
     return {...r,file:v.file,hash:v.hash,path:v.path||r.path}
   }
-  async function start(){
+  async function start(startSheet){
+    if(typeof startSheet!=='string')startSheet=''
     const s=session
     if(s.busy||!s.targetRecord)return
     if(!$('fs-day').value||!$('fs-day').validity.valid)return alert('작성일을 확인하세요.')
@@ -203,8 +204,20 @@ const FormStudio=(()=>{
         else target.linked=false
       }
       s.grid=new FormGrid(dialog(),()=>{s.grid.dispose();s.grid=null;s.message='';setup()},close)
+      s.grid.editDay=async(sheet,day)=>{
+        const grid=s.grid
+        if(grid.working||s.busy)return
+        if(grid.auto){if(!await grid.auto.finish())return}
+        else if(grid.dirty&&!confirm('임시 저장 후 이 시트를 열까요?'))return
+        else if(grid.dirty){await grid.save();if(grid.dirty)return}
+        grid.dispose()
+        s.grid=null
+        s.day=day
+        setup(true)
+        await start(sheet)
+      }
       await s.grid.open({file:draft?.original||target.file,kind:s.kind,code:s.code,g:s.g,day:s.day,refs,siteConflict:!!conflicts.length,
-        linkId:target.linked?target.id:'',path:target.path,diskHash:target.hash,refIds:s.references.filter(r=>!r.direct).map(r=>r.id)},draftId,draft,s.spec.title)
+        startSheet,linkId:target.linked?target.id:'',path:target.path,diskHash:target.hash,refIds:s.references.filter(r=>!r.direct).map(r=>r.id)},draftId,draft,s.spec.title)
     }catch(err){
       s.grid?.dispose();s.grid=null;s.message=err.message;setup()
     }finally{s.busy=false}

@@ -83,6 +83,7 @@ run(async({p,writes,valid,tab,file})=>{
       await ExcelLinks.launch(id,true)
     },[id,day])
     await ready()
+    await p.click('#sh-tools')
   }
   const close=async()=>{
     await p.click('#fs-close')
@@ -205,6 +206,7 @@ run(async({p,writes,valid,tab,file})=>{
   await tab(0)
   await p.locator('#xl-live-day button').filter({hasText:'새로운_매입매출장'}).click()
   await ready()
+  await p.click('#sh-tools')
   await p.locator('#fs-rows [aria-label="D3"]').fill('110')
   await p.waitForFunction(()=>$('lk-state').innerText.includes('PC 저장 완료'))
   await close()

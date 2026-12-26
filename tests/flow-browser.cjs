@@ -66,6 +66,7 @@ run(async({p,writes,valid,tab})=>{
   const open=async()=>{
     await p.evaluate(async([id,day])=>{go(day);await ExcelLinks.launch(id,true)},[index.ledger.id,day])
     await p.waitForSelector('.fs-work:not([inert])')
+    await p.click('#sh-tools')
     await p.waitForSelector('#flow-panel')
   }
   const close=async()=>{
@@ -118,10 +119,16 @@ run(async({p,writes,valid,tab})=>{
     assert.fail('Expected '+bank+' / '+out+' but got '+values.join(',')+' · '+await status())
   }
   await open()
-  await change('수입 명세','G20',201)
+  await p.click('#sh-native')
+  await p.click('[data-addr="G20"]')
+  await p.fill('#sh-edit','201')
+  await p.press('#sh-edit','Enter')
   await check(201,undefined)
-  await change('지출 명세','G30',85)
+  await p.click('[data-addr="G30"]')
+  await p.fill('#sh-edit','85')
+  await p.press('#sh-edit','Enter')
   await check(201,85)
+  await p.click('#sh-tools')
   await change('수입 명세','G20',209)
   await check(209,85)
   await close()

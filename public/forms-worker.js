@@ -1,8 +1,10 @@
 'use strict'
 self.FormDrivers=Object.create(null)
+let primary
 importScripts('vendor/xlsx.full.min.js','excel-match.js','forms-package.js','forms-daily.js','forms-fees.js','forms-settle.js')
+importScripts('sheet-calc.js','sheet-style.js','sheet-model.js')
 
-// Source rows can be very large. They never cross this worker boundary.
+// Reference workbooks remain in this worker. Project the active sheet locally.
 const cache=new WeakMap(),extract=ExcelMatch.extract
 ExcelMatch.extract=(wb,kind)=>{
   if(!cache.has(wb))cache.set(wb,new Map())
@@ -14,7 +16,8 @@ let current
 // For additional workbooks without a domain-specific template, expose a bounded
 // range of ordinary cells. Any other address is reachable via direct entry.
 FormDrivers.workbook=({wb,sheet,cell})=>{
-  sheet=sheet||wb.SheetNames.find((_,i)=>!wb.Workbook?.Sheets?.[i]?.Hidden)||wb.SheetNames[0]
+  const active=wb.Workbook?.Views?.[0]?.activeTab
+  sheet=sheet||(!wb.Workbook?.Sheets?.[active]?.Hidden&&wb.SheetNames[active])||wb.SheetNames.find((_,i)=>!wb.Workbook?.Sheets?.[i]?.Hidden)||wb.SheetNames[0]
   const ws=wb.Sheets[sheet],rows=[]
   const range=XLSX.utils.decode_range(ws['!ref']||'A1')
   const notes=['표에 없는 칸은 직접 입력에서 셀 주소를 추가하세요. 수식은 Excel에서 열 때 다시 계산됩니다.']
@@ -69,7 +72,19 @@ function render(job){
     return {sheet,addr,type,locked:guarded(ws,addr,copyNumber),original:display(c?.v),value:display(value(sheet,addr)),
       suggest:suggest==null?undefined:display(suggest),reason:reason||'',formula:!copyNumber&&!!(c?.f||c?.F)}
   }
-  const model=FormDrivers[code]({...current,sheet:job.sheet,edits:job.edits,cell,value})
+  const ctx={...current,sheet:job.sheet,edits:job.edits,cell,value}
+  let model
+  try{model=FormDrivers[code](ctx)}catch(e){
+    // A valid workbook may not be a supported automation template.
+    if(checkCopy.length||job.edits.length&&!current.fallback)throw e
+    current.fallback=true
+  }
+  if(!model||!wb.Sheets[model.sheet]||job.sheet&&model.sheet!==job.sheet){
+    if(checkCopy.length)throw Error('edit')
+    model=FormDrivers.workbook(ctx)
+    model.issues=['이 시트는 원본 양식으로 열었습니다. 자동 작성 규칙이 적용되지 않습니다.']
+    model.generic=true
+  }
   if(!model||!wb.Sheets[model.sheet])throw Error('layout')
   if(checkCopy.some(e=>!model.copyTo||e.sheet!==model.sheet||!model.clearOnCopy?.includes(e.addr)))throw Error('edit')
   model.sections ||= []
@@ -94,12 +109,23 @@ async function read(file,kind,main=false){
   const bytes=new Uint8Array(await file.arrayBuffer())
   if(bytes[0]===0x50)OfficePackage.open(bytes)
   else if(bytes[0]!==0xd0||bytes[1]!==0xcf)throw Error('format')
-  const large=kind==='bank'
+  const large=!main&&kind==='bank'
   const wb=XLSX.read(bytes,{type:'array',cellFormula:true,cellDates:false,cellNF:!large,cellText:!large,cellStyles:main,cellHTML:false,bookVBA:false})
   if(!wb.SheetNames.length)throw Error('empty')
+  if(main){
+    primary={legacy:bytes[0]===0xd0}
+    try{primary.styles=await SheetStyle.open(bytes,wb)}catch{}
+  }
   return wb
 }
 self.onmessage=async({data:job})=>{
+  if(job.token){
+    try{
+      const value=job.block?current.tile(job.block):current.find(job.query,job.last)
+      postMessage({token:job.token,value})
+    }catch{postMessage({token:job.token,error:true})}
+    return
+  }
   try{
     if(job.file){
       const {code,day,g,kind}=job
@@ -111,11 +137,23 @@ self.onmessage=async({data:job})=>{
         const src=await read(file,kind)
         ;(sources[kind]||=[]).push(src)
       }
-      current={code,wb,kind,day,ym:day.slice(0,7),g,sources,siteConflict:job.siteConflict}
+      current={...primary,code,wb,kind,day,ym:day.slice(0,7),g,sources,siteConflict:job.siteConflict}
     }
-    postMessage({model:render(job)})
+    const model=render(job)
+    model.paper=await SheetModel.project(current,model,job)
+    if(model.paper.damaged){
+      model.issues.unshift('시트 내부 데이터가 손상되어 읽기 전용으로 표시합니다. Excel에서 복구한 별도 사본을 사용하세요.')
+      if(job.edits.length&&!job.preview)throw Error('damaged')
+      if(!job.preview){
+        model.copyTo=''
+        model.paper.name=model.sheet
+        for(const s of model.sections)for(const row of s.rows)for(const c of row)if(c?.addr)c.locked=true
+      }
+    }
+    postMessage({model})
   }catch(error){
-    const message=error.message==='existing'?'이미 해당 날짜의 시트가 있습니다. 그 시트를 선택하세요.':
+    const message=error.message==='damaged'?'시트 내부 오류로 저장할 수 없습니다. 복구한 사본을 사용하세요.':
+      error.message==='existing'?'이미 해당 날짜의 시트가 있습니다. 그 시트를 선택하세요.':
       error.message==='edit'?'수식이나 병합된 보조 칸은 직접 수정할 수 없습니다.':
       /password|encrypt/i.test(error.message)?'암호화된 자료입니다. 잠금이 없는 사본을 선택하세요.':
       error.message==='format'?'Excel에서 열리는 XLS·XLSX·XLSM 양식을 확인하세요.':

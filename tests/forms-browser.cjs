@@ -42,6 +42,7 @@ run(async({p,file,width,writes,add,valid})=>{
     await p.waitForSelector('#fs-start:enabled')
     await p.click('#fs-start')
     await loaded(p)
+    await p.click('#sh-tools')
     await viewport()
   }
   await enter()
