@@ -34,13 +34,13 @@ function render(){
  $('metrics').innerHTML=lists.map((l,i)=>btn(titles[i]+'<b>'+l.length+'</b>','mode=mode==='+i+'?-1:'+i+';render()',mode===i?'selected':'')).join('')
  const forecast=(from,n)=>Array.from({length:n},(_,i)=>{
  const day=add(from,i),tasks=items.filter(t=>!t.done&&t.days.slice(t.p).includes(day)),count=tasks.length
- return btn('<strong>'+dayName(day)+'</strong><span class="meter"><u style="width:'+Math.min(count*4,100)+'%"></u></span>'+count+'건', "go('"+day+"')",'forecast')
+ return btn('<strong>'+dayName(day)+'</strong><span class="meter"><u style="width:'+Math.min(count*4,100)+'%"></u></span>'+count+'건', "view=0;go('"+day+"')",'forecast')
  }).join('')
  let html=''
  if(mode>=0)html=block(titles[mode],lists[mode])
  else if(view===0){
  const q=queue(d)
- html=block('먼저 처리할 일',q.filter(t=>t.type!=='매일'&&t.d<=d))+block('사전 준비 · 결재',q.filter(t=>t.d>d))+block('일일 루틴',due(d).filter(t=>t.type==='매일'))+block('완료한 업무',lists[3].filter(t=>t.type!=='매일'))
+ html=overview(d)+block('먼저 처리할 일',q.filter(t=>t.type!=='매일'&&t.d<=d))+block('사전 준비 · 결재',q.filter(t=>t.d>d))+block('일일 루틴',due(d).filter(t=>t.type==='매일'))+block('완료한 업무',lists[3].filter(t=>t.type!=='매일'))
  }else if(view===1){
  for(let i=0;i<7;i++){
  const day=add(start,i)
@@ -68,3 +68,11 @@ function annualEdit(i){const m=month(selected),list=db.annual[m]??annual[+m.slic
  db.annual[m]=list;save()}
 
 
+
+function overview(d){
+ const all=due(d),done=all.filter(t=>t.done).length
+ const candidates=items.filter(t=>t.a&&!t.done&&t.next>d&&t.next<=add(d,7))
+ const next=candidates[0]
+ return '<div class="overview"><strong>처리 진행률　'+done+' / '+all.length+'건</strong><progress value="'+done+'" max="'+(all.length||1)+'"></progress>'+
+ (next?btn('다음 일정　'+dayName(next.next)+' · '+esc(next.title)+' › '+next.steps[next.p]+(candidates.filter(t=>t.next===next.next).length>1?' 외 '+(candidates.filter(t=>t.next===next.next).length-1)+'건':''),'edit('+pool.indexOf(next)+')'):'')+'</div>'
+}
