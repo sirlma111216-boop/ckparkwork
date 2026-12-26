@@ -199,7 +199,7 @@ const ExcelInbox=(()=>{
       if(moved&&isBook(updated.k)&&inspect(key).pair)await recalc(key)
     }
     $('xl-delete').onclick=async()=>{
-      if(!confirm('모든 기기에서 이 등록 상태를 삭제할까요? 원본 엑셀은 그대로 유지됩니다.'))return
+      if(!confirm('모든 기기에서 이 등록 상태를 삭제할까요? 이 기기에서 연결된 임시 입력도 삭제됩니다. 원본 엑셀은 그대로 유지됩니다.'))return
       const old=db.xmatch[r.ym+':'+r.g]
       const ids=[id]
       if(old?.src.includes(id)){ids.push(old.id);delete db.xmatch[r.ym+':'+r.g]}
@@ -210,7 +210,7 @@ const ExcelInbox=(()=>{
     }
   }
   async function clear(){
-    if(busy||!confirm('이 브라우저에 보관한 엑셀 파일과 대조 내역을 모두 지울까요? 공유된 자료 상태와 일정은 유지됩니다.'))return
+    if(busy||!confirm('이 브라우저에 보관한 엑셀 파일, 대조 내역과 임시 저장한 입력을 모두 지울까요? 공유된 자료 상태와 일정은 유지됩니다.'))return
     try{await SheetStore.clear();staged.length=0;message='기기에 저장된 자료를 지웠습니다.';failed=false;render()}
     catch{alert('브라우저 설정에서 사이트 데이터를 확인하세요.')}
   }

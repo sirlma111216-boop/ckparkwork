@@ -43,6 +43,11 @@ async function match({files,ym}){
 }
 self.onmessage=async e=>{
   try {
+    if(e.data.action==='closing'){
+      importScripts('forms-closing.js')
+      const {wb}=await read(e.data.file,false)
+      return self.postMessage({data:ClosingChecks.inspect(wb,e.data.kind,e.data.scope)})
+    }
     const data=await (e.data.action==='scan'?scan(e.data):match(e.data))
     self.postMessage({data})
   } catch(err) {

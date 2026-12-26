@@ -150,12 +150,12 @@ window.save = function() {
 }
 
 async function refresh(){
-  if(saving||reading||dirty||$('modal').open||document.hidden||window.excelBusy)return
+  if(saving||reading||dirty||$('modal').open||$('writer').open||document.hidden||window.excelBusy)return
   reading=true
   const v=version
   try{
     const result=await request('GET',{'X-Version':String(v)})
-    if(saving||dirty||$('modal').open||window.excelBusy||v!==version)return
+    if(saving||dirty||$('modal').open||$('writer').open||window.excelBusy||v!==version)return
     if(result.version!==v)display(result)
     else {indicate('동기화 완료','ok');bar.hidden=true}
   } catch(e){

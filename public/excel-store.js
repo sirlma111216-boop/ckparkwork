@@ -24,11 +24,14 @@ const SheetStore=(()=>{
       const tx=db.transaction('files','readwrite'),store=tx.objectStore('files')
       tx.oncomplete=resolve
       tx.onabort=()=>reject(tx.error)
-      for(const k of deletions)store.delete(k)
+      for(const k of deletions){
+        store.delete(k)
+        if(!k.startsWith('draft:'))store.delete(IDBKeyRange.bound('draft:'+k+':','draft:'+k+':\uffff'))
+      }
       for(const [k,v] of entries)store.put(v,k)
     })
     for(const k of deletions)records.delete(k)
-    for(const [k,v] of entries)if(!v.results){const {file,...info}=v;records.set(k,info)}
+    for(const [k,v] of entries)if(!v.results&&!v.draft){const {file,...info}=v;records.set(k,info)}
   }
   async function load(){
     const db=await database()
@@ -39,7 +42,7 @@ const SheetStore=(()=>{
         const cur=req.result
         if(!cur)return resolve()
         const {file,results,...info}=cur.value
-        if(!results)records.set(cur.key,info)
+        if(!results&&!info.draft)records.set(cur.key,info)
         cur.continue()
       }
     })

@@ -17,7 +17,7 @@ const h=['입금일','입금자','금액']
 const a=file('로컬전용_통장입금내역.xlsx',[h,['2026/12/1','SENSITIVE_PERSON',987654321],['2026/12/3','이름',440],['2026-12-04','이름',110]])
 const b=file('로컬전용_병원비입금내역.xls',[h,['2026-12-01','SENSITIVE_PERSON',987654321],['2026/12/03','이름',441]],'Sheet1','xls')
 const payroll=file('로컬전용_병원_급여대장(2026.12).xlsx',[['12월 급여대장'],['사번','성명','기본급'],[10,'SENSITIVE_PERSON',987654321]])
-async function main(){
+async function main(scenario,widths=[1350,390,320]){
  const {validState}=await import('../public/validate.js')
  const server=http.createServer(async(req,res)=>{
    const url=req.url
@@ -51,7 +51,7 @@ async function main(){
  const origin='http://127.0.0.1:'+server.address().port
  const browser=await chromium.launch({channel:'msedge',headless:true,args:['--disable-background-networking']})
  try{
-  for(const width of [1350,390,320]){
+  for(const width of widths){
    state=stock();version=1
    async function open(){
     const p=await browser.newPage({viewport:{width,height:900}})
@@ -80,6 +80,13 @@ async function main(){
      await valid()
    }
    await tab(6)
+   if(scenario){
+     const before=requests
+     await scenario({p,tab,open,add,width,file,valid,errors,writes:()=>requests-before})
+     await valid()
+     await p.close()
+     continue
+   }
    await add([a])
    assert.match(await p.innerText('.xl-card'),/병원비 입금내역 미등록/)
    await add([b,payroll])
@@ -141,4 +148,5 @@ async function main(){
   }
  }finally{await browser.close();server.close()}
 }
-main().catch(err=>{console.error(err.stack.slice(0,950));process.exit(1)})
+module.exports=main
+if(require.main===module)main().catch(err=>{console.error(err.stack.slice(0,950));process.exit(1)})

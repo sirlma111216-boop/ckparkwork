@@ -1,0 +1,307 @@
+class FormGrid {
+  constructor(root,back,close){
+    Object.assign(this,{root,back,close,worker:new Worker('forms-worker.js'),edits:new Map(),manual:[],section:'',query:'',page:0,dirty:false,working:false})
+  }
+  dispose(){clearTimeout(this.timer);this.worker.terminate()}
+  request(initial){
+    return new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>{this.worker.terminate();reject(Error('분석 시간이 초과됐습니다. 자료 선택 화면으로 돌아가 참고 장부를 줄여 주세요.'))},120000)
+      this.worker.onmessage=({data})=>{clearTimeout(timeout);if(data.error)reject(Error(data.error));else resolve(data.model)}
+      this.worker.onerror=()=>{clearTimeout(timeout);reject(Error('작성 도구를 불러오지 못했습니다. 화면을 새로고침하세요.'))}
+      this.worker.postMessage({...initial,sheet:this.sheet||'',manual:this.manual,edits:Array.from(this.edits.values())})
+    })
+  }
+  async open(input,draftId,draft,title){
+    this.input=input;this.draftId=draftId;this.title=title
+    if(draft){
+      this.edits=new Map(draft.changes)
+      this.sheet=draft.sheet
+      this.manual=draft.manual
+    }
+    this.model=await this.request(input)
+    this.sheet=this.model.sheet
+    if(!draft)await this.prepareCopy()
+    this.paint()
+    this.root.scrollTop=0
+  }
+  get cells(){
+    const cells=new Map()
+    for(const s of this.model.sections)for(const row of s.rows)for(const cell of row)
+      if(cell?.addr&&!cells.has(this.key(cell)))cells.set(this.key(cell),cell)
+    return cells
+  }
+  key(c){return JSON.stringify([c.sheet,c.addr])}
+  display(v){return typeof v==='number'?v.toLocaleString('ko-KR',{maximumFractionDigits:8}):String(v??'')}
+  raw(c,v){
+    if(v===''||v==null)return ''
+    if(c.type==='number'){
+      const s=String(v).replaceAll(',','').trim()
+      if(!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(s)||!Number.isFinite(+s))throw Error(c.addr+'에 유효한 숫자를 입력하세요.')
+      return +s
+    }
+    if(c.type==='date'){
+      if(typeof v==='number')return v
+      const t=Date.parse(v)
+      if(!Number.isFinite(t)||!/^\d{4}-\d\d-\d\d$/.test(v)||new Date(t).toISOString().slice(0,10)!==v)throw Error(c.addr+'의 날짜를 확인하세요.')
+      return (t-Date.UTC(1899,11,30))/86400000-(this.model.old?1462:0)
+    }
+    return String(v)
+  }
+  set(c,value,source){
+    if(c.locked)return
+    const key=this.key(c),raw=this.raw(c,value)
+    if(String(c.original??'')===String(value??''))this.edits.delete(key)
+    else this.edits.set(key,{sheet:c.sheet,addr:c.addr,type:c.type,raw,value,original:c.original,source})
+    this.dirty=true
+  }
+  async prepareCopy(){
+    if(!this.model.copyTo)return
+    for(const c of this.cells.values()){
+      if(c.locked||c.suggest===undefined||c.sheet!==this.sheet)continue
+      const date=c.type==='date'&&['D3','E5'].includes(c.addr)
+      if(date||c.original!=='')this.set(c,date?c.suggest:'',date?'작성일':'이전 자료 비움')
+    }
+    if(this.edits.size)this.model=await this.request()
+  }
+  async recalc(fn){
+    if(this.working)return
+    clearTimeout(this.timer)
+    this.working=true
+    const position=this.root.scrollTop,prev=new Map(this.edits)
+    const oldSheet=this.sheet,oldManual=this.manual,oldModel=this.model,wasDirty=this.dirty
+    try{
+      this.root.querySelector('.fs-work').inert=true
+      $('fs-progress').textContent='다시 검산 중…'
+      if(fn)await fn()
+      this.model=await this.request()
+      this.sheet=this.model.sheet
+      if(oldSheet!==this.sheet)await this.prepareCopy()
+      this.needsRefresh=false
+      this.paint()
+      this.root.scrollTop=position
+      return true
+    }catch(e){
+      this.edits=prev;this.sheet=oldSheet;this.manual=oldManual
+      this.model=oldModel;this.dirty=wasDirty
+      this.paint();this.root.scrollTop=position
+      alert(e.message)
+      return false
+    }finally{this.working=false}
+  }
+  status(){
+    const el=$('fs-progress')
+    if(el)el.textContent=`${this.edits.size}칸 변경${this.dirty?' · 미저장':''}`
+  }
+  paint(){
+    const m=this.model,all=this.cells
+    this.cellList=[...all.values()]
+    this.pending=this.cellList.filter(c=>!c.locked&&c.suggest!==undefined&&String(c.suggest)!==String(c.value))
+    const notes=[...new Set(m.notes||[])],issues=[...new Set(m.issues||[])]
+    if(!this.section||!this.sectionsFor().some(s=>s.id===this.section))this.section=this.pending.length?'suggest':'s0'
+    const sheetOptions=m.sheets.map((s,i)=>`<option value="${i}" ${m.sheet===s?'selected':''}>${esc(s)}</option>`).join('')
+    const inputs=this.input.refs.map(r=>r.file.name)
+    this.root.innerHTML=`<div class="fs-top">
+      <button class="xl-outline" id="fs-back">‹ 자료</button>
+      <div class="grow"><small>${esc(groups[this.input.g])} · ${this.input.day}</small><h2>${this.title}</h2></div>
+      <button id="fs-close" aria-label="작성 닫기">닫기 ✕</button>
+      </div>
+      <div class="fs-inner fs-work">
+        <div class="fs-tools"><div class="grow"><strong>${esc(this.input.file.name)}</strong>
+        <small>참고 자료 ${inputs.length}개${inputs.length?' · '+esc(inputs.join(' · ')):''}</small></div>
+        <label>작성 시트<select id="fs-sheet">${sheetOptions}</select></label></div>
+        ${m.copyTo?`<p class="fs-tip"><b>${esc(m.sheet)} → ${esc(m.copyTo)} 새 시트</b>　이전 거래 입력 칸을 비우고 새 날짜로 복제합니다. 서식의 고정 항목과 수식은 그대로 유지됩니다.</p>`:''}
+        ${m.stats?.length?`<div class="fs-stats">${m.stats.map(([k,v,u])=>`<div><small>${esc(k)}</small><strong>${esc(this.display(v))}</strong> ${esc(u)}</div>`).join('')}</div>`:''}
+        ${issues.length?`<details class="fs-issues" ${this.issuesOpen??issues.length<=3?'open':''}><summary>확인할 항목 ${issues.length}건 · ${esc(issues[0].slice(0,85))}</summary><ul>${issues.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></details>`:''}
+        ${notes.length?`<details class="fs-notes"><summary>계산 기준과 참고사항 · ${notes.length}건</summary><ul>${notes.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></details>`:''}
+        <div class="fs-actions"><button id="fs-fill" class="primary" ${!this.pending.length?'disabled':''}>자동 작성 · ${this.pending.length}칸</button>
+        <button class="xl-outline" id="fs-add-cell">＋ 직접 입력</button><button id="fs-update" class="xl-outline">다시 검산</button>
+        <button id="fs-reset">입력 초기화</button></div>
+        <div id="fs-section"></div>
+        <p>수식 셀과 병합된 보조 칸은 보호합니다. 제안은 원본과 금액·기간을 대조한 뒤 반영하세요. 임시 저장과 파일 생성은 이 기기에서만 처리합니다.</p>
+      </div>
+      <div class="fs-bottom"><small id="fs-progress" class="grow" role="status"></small>
+      <button id="fs-save" class="xl-outline">임시 저장</button><button id="fs-download" class="primary">엑셀 내려받기 ↓</button></div>`
+    this.status()
+    const box=this.root.querySelector('.fs-issues')
+    if(box)box.ontoggle=()=>this.issuesOpen=box.open
+    $('fs-close').onclick=this.close
+    $('fs-back').onclick=()=>{if(!this.working&&(!this.dirty||confirm('저장하지 않은 변경을 버리고 자료를 다시 선택할까요?')))this.back()}
+    $('fs-sheet').onchange=e=>{
+      const sheet=m.sheets[+e.target.value]
+      const reset=m.copyTo||['ledger','report'].includes(this.input.code)
+      if(reset&&this.edits.size){
+        if(!confirm('기준 시트를 바꾸면 현재 작성 중인 일보 입력은 초기화됩니다. 계속할까요?')){e.target.value=m.sheets.indexOf(m.sheet);return}
+      }
+      this.recalc(()=>{
+        if(reset){this.edits.clear();this.manual=[];this.dirty=false}
+        this.sheet=sheet;this.resetTable()
+      })
+    }
+    $('fs-save').onclick=()=>this.save()
+    $('fs-download').onclick=()=>this.export()
+    $('fs-update').onclick=()=>this.recalc()
+    $('fs-fill').onclick=()=>this.apply()
+    $('fs-reset').onclick=async()=>{
+      if(this.working||!confirm('이 파일과 작성일의 임시저장 및 수정값을 지우고 원본 기준으로 다시 불러올까요?'))return
+      clearTimeout(this.timer)
+      this.working=true
+      this.root.querySelector('.fs-work').inert=true
+      try{
+        await SheetStore.commit([],[this.draftId])
+        this.edits.clear();this.manual=[];this.resetTable()
+        this.model=await this.request();this.dirty=false;this.needsRefresh=false
+        await this.prepareCopy();this.paint()
+      }catch(err){alert('초기화하지 못했습니다. 다시 시도하세요.')}
+      finally{this.working=false;this.root.querySelector('.fs-work').inert=false}
+    }
+    $('fs-add-cell').onclick=()=>{
+      const addr=prompt('현재 시트에서 직접 입력할 셀 위치를 적어 주세요. 예) B12')?.trim().toUpperCase()
+      if(!addr)return
+      const legacy=/\.xls$/i.test(this.input.file.name)
+      if(!/^[A-Z]{1,3}[1-9]\d{0,6}$/.test(addr)||Number(addr.match(/\d+$/)[0])>(legacy?65536:1048576)||
+        [...addr.replace(/\d+$/,'')].reduce((a,c)=>a*26+c.charCodeAt(0)-64,0)>(legacy?256:16384))return alert('셀 주소를 확인하세요.')
+      const present=all.get(this.key({sheet:m.sheet,addr}))
+      if(present?.locked)return alert('수식 또는 보호된 칸입니다.')
+      if(!this.manual.some(x=>x.sheet===m.sheet&&x.addr===addr))this.manual=[...this.manual,{sheet:m.sheet,addr,type:present?.type}]
+      this.resetTable();this.section='manual'
+      this.recalc()
+    }
+    this.drawTable()
+  }
+  resetTable(){this.section='';this.query='';this.page=0}
+  async apply(){
+    if(this.working)return
+    if(this.needsRefresh&&!await this.recalc())return
+    if(!this.pending.length)return
+    const list=this.pending.filter(c=>this.edits.get(this.key(c))?.source!=='직접 입력')
+    if(!list.length)return alert('직접 수정한 칸은 개별 제안에서 반영하세요.')
+    const replacing=list.filter(c=>String(c.value??'').trim()!=='').length
+    if(!confirm(`${list.length}칸에 제안을 반영할까요? 현재 값이 있는 ${replacing}칸이 바뀝니다. 직접 입력한 칸은 유지합니다.`))return
+    this.recalc(()=>{
+      for(const c of list)this.set(c,c.suggest,'자동 작성')
+      this.resetTable();this.section='changes'
+    })
+  }
+  async save(){
+    if(this.working)return
+    if(this.needsRefresh&&!await this.recalc())return
+    this.working=true
+    this.root.querySelector('.fs-work').inert=true
+    try{
+      await SheetStore.commit([[this.draftId,{draft:true,changes:[...this.edits],sheet:this.sheet,manual:this.manual}]])
+      this.dirty=false
+      $('fs-progress').textContent='이 기기에 임시 저장됨 · '+this.edits.size+'칸'
+    }catch{alert('저장 공간을 확인하세요. 닫기 전에 엑셀 사본을 내려받아 주세요.')}
+    finally{this.working=false;this.root.querySelector('.fs-work').inert=false}
+  }
+  async export(){
+    if(this.working)return
+    if(this.needsRefresh&&!await this.recalc())return
+    const {file,day}=this.input,m=this.model
+    const unchanged=!this.edits.size&&!m.copyTo
+    if(!confirm(`변경 ${this.edits.size}칸 · 미반영 제안 ${this.pending.length}칸 · 확인할 항목 ${m.issues.length}건\n${unchanged?'변경이 없습니다. 원본을 그대로 내려받을까요?':'현재 입력값으로 전체 통합문서 사본을 만들까요?'} 다른 시트와 메모, 도형도 포함됩니다. Excel에서 수식을 다시 계산한 뒤 검토하세요.`))return
+    this.working=true
+    try{
+      $('fs-progress').textContent='기존 양식으로 사본 생성 중…'
+      this.root.querySelector('.fs-work').inert=true
+      const changes={edits:[...this.edits.values()],sheet:m.sheet,copyTo:m.copyTo}
+      const blob=unchanged?file:await FormExport.create(file,changes)
+      const a=document.createElement('a')
+      a.href=URL.createObjectURL(blob)
+      a.download=file.name.replace(/(\.xls[xm]?)$/i,'_'+day+(unchanged?'_원본$1':'_작성본$1'))
+      a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+      this.dirty=false
+      $('fs-progress').textContent='사본 생성 완료 · '+changes.edits.length+'칸'
+    }catch(err){
+      $('fs-progress').textContent='사본을 만들지 못했습니다.'
+      alert(err.message)
+    }finally{this.working=false;this.root.querySelector('.fs-work').inert=false}
+  }
+  sectionsFor(){
+    const available=[]
+    if(this.pending.length)available.push({id:'suggest',title:'자동 입력 제안',columns:['위치','현재 값','입력 제안','근거','반영'],rows:this.pending.map(c=>[
+      c.sheet+'!'+c.addr,this.display(c.value)||'빈칸',this.display(c.suggest)||'비우기',c.reason||'자료 대조',{apply:c}
+    ])})
+    if(this.edits.size)available.push({id:'changes',title:'변경 내역',columns:['위치','원본','바뀐 값','입력 방식','복원'],rows:[...this.edits.values()].map(e=>[e.sheet+'!'+e.addr,this.display(e.original)||'빈칸',this.display(e.value)||'빈칸',e.source,{undo:e}])})
+    this.model.sections.forEach((s,i)=>available.push({...s,id:s.title==='직접 추가한 입력 칸'?'manual':'s'+i}))
+    return available
+  }
+  drawTable(){
+    const pane=$('fs-section'),sections=this.sectionsFor()
+    if(!sections.length){pane.innerHTML='<p>자동 인식되는 표가 없습니다. 양식이나 시트를 확인하세요.</p>';return}
+    const section=sections.find(t=>t.id===this.section)||sections[0]
+    this.section=section.id
+    pane.innerHTML=`<div class="fs-nav"><select aria-label="작성 항목" id="fs-pick">${sections.map(s=>`<option value="${s.id}" ${s===section?'selected':''}>${esc(s.title)} · ${s.rows.length}행</option>`).join('')}</select>
+      <input id="fs-query" aria-label="표 안에서 찾기" type="search" value="${esc(this.query)}" placeholder="행·셀·항목 찾기"></div>
+      <div class="fs-tabs">${sections.map(s=>`<button class="${s===section?'on':''}" data-table="${s.id}">${esc(s.title)} <b>${s.rows.length}</b></button>`).join('')}</div>
+      ${section.description?`<p>${esc(section.description)}</p>`:''}
+      <div id="fs-rows"></div>`
+    const switchTo=id=>{this.section=id;this.query='';this.page=0;this.drawTable()}
+    $('fs-pick').onchange=e=>switchTo(e.target.value)
+    pane.querySelectorAll('[data-table]').forEach(b=>b.onclick=()=>switchTo(b.dataset.table))
+    $('fs-query').oninput=e=>{this.page=0;this.query=e.target.value;this.drawRows(section)}
+    this.drawRows(section)
+  }
+  drawRows(section){
+    const query=this.query.toLocaleLowerCase().trim()
+    const rows=section.rows.filter(r=>!query||r.some(x=>String(x?.addr?x.addr+' '+x.value:x??'').toLocaleLowerCase().includes(query)))
+    const pages=Math.max(1,Math.ceil(rows.length/25))
+    this.page=Math.min(this.page,pages-1)
+    const cells=[]
+    const display=v=>{
+      if(!v||typeof v!=='object')return esc(this.display(v))
+      const index=cells.push(v)-1
+      if(v.apply)return `<button data-apply="${index}" class="xl-outline">반영</button>`
+      if(v.undo)return `<button data-undo="${index}" class="xl-outline">되돌리기</button>`
+      if(v.locked)return `<span class="fs-lock">${esc(this.display(v.value))}<small>${esc(v.addr)} · ${v.formula?'수식':'잠김'}</small></span>`
+      const proposed=v.suggest!==undefined&&String(v.value)!==String(v.suggest)
+      const date=v.type==='date',num=v.type==='number'
+      const cls=this.edits.has(this.key(v))?'fs-edited':proposed?'fs-proposed':''
+      const val=String(v.value??'')
+      return `<div class="fs-cell ${cls}"><label><small>${esc(v.addr)}${proposed?' · 제안 있음':''}</small>
+        ${!date&&!num&&(val.length>35||val.includes('\n'))?`<textarea rows="2" data-cell="${index}" aria-label="${esc(v.addr)}">${esc(val)}</textarea>`:
+          `<input data-cell="${index}" type="${date?'date':'text'}" ${num?'inputmode="decimal"':''} aria-label="${esc(v.addr)}" value="${esc(val)}">`}
+        </label>${proposed?`<button class="accent" data-offer="${index}" title="${esc(v.reason)}">↳ ${esc(this.display(v.suggest))||'비우기'}</button>`:''}</div>`
+    }
+    const root=$('fs-rows')
+    root.innerHTML=`<div class="fs-table-wrap"><table class="fs-table"><thead><tr>${section.columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.slice(this.page*25,this.page*25+25).map(row=>`<tr>${row.map((c,i)=>`<td data-label="${esc(section.columns[i])}">${display(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      ${rows.length?'':'<p>조건에 맞는 행이 없습니다.</p>'}
+      <div class="bar fs-page"><small class="grow">${rows.length}행 · ${this.page+1} / ${pages}쪽</small>
+        <button class="xl-outline" id="fs-prev" ${this.page?'':'disabled'}>이전</button>
+        <button class="xl-outline" id="fs-next" ${this.page+1<pages?'':'disabled'}>다음</button></div>`
+    $('fs-next').onclick=()=>{this.page++;this.drawRows(section)}
+    $('fs-prev').onclick=()=>{this.page--;this.drawRows(section)}
+    root.querySelectorAll('[data-cell]').forEach(el=>{
+      const c=cells[el.dataset.cell]
+      el.onchange=()=>{
+        try{
+          this.set(c,el.value,'직접 입력')
+          c.value=el.value
+          this.needsRefresh=true
+          el.closest('.fs-cell').classList.add('fs-edited')
+          this.status()
+          $('fs-progress').textContent+=' · 다시 검산 가능'
+          // Let tabbing and action buttons finish first. Do not replace an active input.
+          clearTimeout(this.timer)
+          this.timer=setTimeout(()=>{
+            if(!this.working&&this.root.open&&!this.root.querySelector('input:focus,textarea:focus,select:focus'))this.recalc()
+          },650)
+        }catch(e){alert(e.message);el.value=c.value}
+      }
+    })
+    root.querySelectorAll('[data-apply],[data-offer]').forEach(el=>el.onclick=async()=>{
+      const c=el.hasAttribute('data-apply')?cells[el.dataset.apply].apply:cells[el.dataset.offer]
+      if(this.needsRefresh){
+        if(!await this.recalc())return
+        const current=this.cells.get(this.key(c))
+        if(current?.suggest!==c.suggest||current?.locked)return alert('재검산으로 제안이 변경되었습니다. 다시 확인하세요.')
+      }
+      this.recalc(()=>this.set(c,c.suggest,'제안 반영'))
+    })
+    root.querySelectorAll('[data-undo]').forEach(el=>el.onclick=()=>{
+      const item=cells[el.dataset.undo].undo
+      this.recalc(()=>{this.edits.delete(this.key(item));this.dirty=true})
+    })
+  }
+}

@@ -1,0 +1,100 @@
+'use strict'
+self.FormDrivers=Object.create(null)
+importScripts('vendor/xlsx.full.min.js','excel-match.js','forms-package.js','forms-daily.js','forms-fees.js','forms-settle.js')
+
+// Source rows can be very large. They never cross this worker boundary.
+const cache=new WeakMap(),extract=ExcelMatch.extract
+ExcelMatch.extract=(wb,kind)=>{
+  if(!cache.has(wb))cache.set(wb,new Map())
+  const kinds=cache.get(wb)
+  if(!kinds.has(kind))kinds.set(kind,extract(wb,kind))
+  return kinds.get(kind)
+}
+let current
+const cellId=(sheet,addr)=>JSON.stringify([sheet,addr])
+const ms=86400000
+function dayOf(serial,old){
+  if(typeof serial!=='number')return serial
+  const date=new Date(Math.floor(serial)*ms+Date.UTC(1899,11,30)+(old?1462*ms:0))
+  return Number.isFinite(date.getTime())?date.toISOString().slice(0,10):''
+}
+function validAddr(addr){
+  return /^[A-Z]{1,3}[1-9]\d{0,6}$/.test(addr)&&XLSX.utils.decode_cell(addr).c<16384&&XLSX.utils.decode_cell(addr).r<1048576
+}
+function guarded(ws,addr){
+  if(!ws||!validAddr(addr))return true
+  const c=ws[addr],p=XLSX.utils.decode_cell(addr)
+  if(c?.f||c?.F||ws['!protect'])return true
+  return (ws['!merges']||[]).some(({s,e})=>s.r<=p.r&&p.r<=e.r&&s.c<=p.c&&p.c<=e.c&&(p.r!==s.r||p.c!==s.c))
+}
+function render(job){
+  const {wb,code}=current,changed=new Map()
+  for(const item of job.edits){
+    const {sheet,addr,raw}=item
+    if(guarded(wb.Sheets[sheet],addr)||!(typeof raw==='string'||Number.isFinite(raw)))throw Error('edit')
+    changed.set(cellId(sheet,addr),raw)
+  }
+  const old=!!wb.Workbook?.WBProps?.date1904
+  const value=(sheet,addr)=>{
+    const id=cellId(sheet,addr)
+    return changed.has(id)?changed.get(id):wb.Sheets[sheet]?.[addr]?.v
+  }
+  function cell(sheet,addr,type='text',suggest,reason){
+    const ws=wb.Sheets[sheet],c=ws?.[addr]
+    const display=v=>type==='date'?dayOf(v??'',old):v??''
+    return {sheet,addr,type,locked:guarded(ws,addr),original:display(c?.v),value:display(value(sheet,addr)),
+      suggest:suggest==null?undefined:display(suggest),reason:reason||'',formula:!!(c?.f||c?.F)}
+  }
+  const model=FormDrivers[code]({...current,sheet:job.sheet,edits:job.edits,cell,value})
+  if(!model||!wb.Sheets[model.sheet])throw Error('layout')
+  model.sections ||= []
+  model.issues ||= []
+  if(current.siteConflict)model.issues.unshift('사업장이 다르게 인식된 자료가 있습니다. 연결한 원본과 대상 사업장을 확인하세요.')
+  model.notes ||= []
+  // Additional input cells in a user's own variant of the same printed form.
+  if(job.manual.length){
+    const rows=[]
+    for(const {sheet,addr,type:given} of job.manual){
+      const ws=wb.Sheets[sheet]
+      if(!ws||!validAddr(addr))continue
+      const c=ws[addr],type=given||(c?.t==='n'?(XLSX.SSF.is_date(c.z||'')?'date':'number'):'text')
+      rows.push([sheet,addr,cell(sheet,addr,type)])
+    }
+    if(rows.length)model.sections.push({title:'직접 추가한 입력 칸',columns:['시트','위치','입력값'],rows})
+  }
+  if(model.copyTo&&wb.SheetNames.some(x=>x.toLowerCase()===model.copyTo.toLowerCase()))throw Error('existing')
+  return {...model,old,sheets:wb.SheetNames}
+}
+async function read(file,kind,main=false){
+  const bytes=new Uint8Array(await file.arrayBuffer())
+  if(bytes[0]===0x50)OfficePackage.open(bytes)
+  else if(bytes[0]!==0xd0||bytes[1]!==0xcf)throw Error('format')
+  const large=kind==='bank'
+  const wb=XLSX.read(bytes,{type:'array',cellFormula:true,cellDates:false,cellNF:!large,cellText:!large,cellStyles:main,cellHTML:false,bookVBA:false})
+  if(!wb.SheetNames.length)throw Error('empty')
+  return wb
+}
+self.onmessage=async({data:job})=>{
+  try{
+    if(job.file){
+      const {code,day,g,kind}=job
+      if(['payroll','transfer','tax','pension'].includes(code))importScripts('forms-pay.js')
+      if(['tax','pension'].includes(code))importScripts('forms-tax.js')
+      const wb=await read(job.file,kind,true)
+      const sources={}
+      for(const {kind,file} of job.refs){
+        const src=await read(file,kind)
+        ;(sources[kind]||=[]).push(src)
+      }
+      current={code,wb,kind,day,ym:day.slice(0,7),g,sources,siteConflict:job.siteConflict}
+    }
+    postMessage({model:render(job)})
+  }catch(error){
+    const message=error.message==='existing'?'이미 해당 날짜의 시트가 있습니다. 그 시트를 선택하세요.':
+      error.message==='edit'?'수식이나 병합된 보조 칸은 직접 수정할 수 없습니다.':
+      /password|encrypt/i.test(error.message)?'암호화된 자료입니다. 잠금이 없는 사본을 선택하세요.':
+      error.message==='format'?'Excel에서 열리는 XLS·XLSX·XLSM 양식을 확인하세요.':
+      '양식을 분석하지 못했습니다. 대상 파일의 종류와 시트를 확인한 뒤 참고 자료를 줄여 다시 시도하세요.'
+    postMessage({error:message})
+  }
+}

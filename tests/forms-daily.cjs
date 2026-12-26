@@ -1,0 +1,200 @@
+'use strict'
+// Real form driver + real local reconciliation parser. No files leave this test.
+const {test}=require('node:test')
+const assert=require('node:assert/strict')
+const vm=require('node:vm')
+const path=require('node:path')
+const fs=require('node:fs')
+const XLSX=require('../public/vendor/xlsx.full.min.js')
+const context=vm.createContext({FormDrivers:{},XLSX})
+context.self=context
+for(const src of ['excel-match','forms-daily']){
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/'+src+'.js'),'utf8'),context)
+}
+const book=Sheets=>({Sheets,SheetNames:Object.keys(Sheets)})
+const formula=(f,v=0)=>({t:'n',f,v})
+const sheet=values=>{
+  const s={'!ref':'A1:W60'}
+  for(const [a,v] of Object.entries(values)){
+    s[a]=typeof v==='object'?v:{t:typeof v==='number'?'n':'s',v}
+  }
+  return s
+}
+const serial=d=>Date.parse(d)/86400000+25569
+const day='2032-02-29', prior='2032-02-28'
+function preview(code,wb,{sources={},changes={},selected='',date=day}={}){
+  const value=(sheet,addr)=>changes[addr]??wb.Sheets[sheet]?.[addr]?.v
+  const cell=(sheet,addr,type='text',suggest,reason)=>({sheet,addr,type,suggest,reason,value:value(sheet,addr),locked:!!wb.Sheets[sheet]?.[addr]?.f})
+  const edits=Object.entries(changes).map(([addr,raw])=>({addr,raw}))
+  const out=context.FormDrivers[code]({code,wb,sources,sheet:selected,day:date,ym:date.slice(0,7),value,cell,edits})
+  const cells=out.sections.flatMap(s=>s.rows.flat().filter(t=>t?.addr))
+  const get=a=>cells.find(c=>c.addr===a)
+  const apply=()=>Object.fromEntries(cells.filter(c=>!c.locked&&c.suggest!==undefined).map(c=>[c.addr,c.suggest]))
+  return {out,stats:Object.fromEntries(out.stats),issues:out.issues.join(' '),get,apply}
+}
+const hospital=(date,overrides={})=>sheet({
+  D3:serial(date),E4:'수 입',A5:'현금',D5:100,E5:5,F5:2,G5:formula('D5+E5-F5',103),
+  A6:'하나은행(수입)',D6:200,E6:20,F6:10,G6:formula('D6+E6-F6',210),
+  A20:'하나은행',B20:'외래정산',A21:'하나은행',B21:'간병비',
+  B22:'병원비현금수입',B23:'간병비현금수입',B24:'카드수입',
+  G25:formula('SUM($G$20:$G$24)'),G28:formula('SUM(G26:G27)'),
+  A29:'지출 내역',G33:formula('SUM(G30:G32)'),G36:formula('SUM(G34:G35)'),
+  ...overrides
+})
+function sources(){
+  const receipts=XLSX.utils.aoa_to_sheet([
+    ['입금일','입금자','환자명','구분','외래정산','중간정산','중도금','퇴원정산','병원비총계','간병비','합계'],
+    [serial(day),'비공개입금','비공개환자','일반',120,0,0,0,120,30,150],
+    [day,'비공개입금','비공개환자','정정',-20,0,0,0,-20,0,-20],
+    [prior,'과거','과거','일반',900,0,0,0,900,0,900],
+    [day,'금액오류','오류','일반','확인필요',0,0,0,30,0,30]
+  ])
+  const cash=(x)=>XLSX.utils.aoa_to_sheet([
+    ['수납일','양방현금','한방현금','진료비합계','간병비현금'],[day,x,0,x,10]
+  ])
+  const bank=XLSX.utils.aoa_to_sheet([['입금일','입금자','입금액'],[day,'비공개입금',131]])
+  return {
+    receipt:[book({'하나은행':receipts,'현금':cash(50)})],
+    cash:[book({'현금':cash(40)})],bank:[book({'하나':bank})],
+    monthly:[book({'월 지출':sheet({B4:'지출일',E4:'금액',B5:serial(day),C5:'가상상점',D5:'문구',E5:8,F5:'소모품',B6:prior,E6:98})})]
+  }
+}
+test('경리일보 복제 제안은 전일 이월·당일 전표만 사용하며 입금표와 계좌·현금을 중복 합산하지 않는다',()=>{
+  const wb=book({'02.28':hospital(prior,{G24:50,G31:10})})
+  const before=JSON.stringify(wb),refs=sources()
+  const {out,get,issues,apply}=preview('ledger',wb,{sources:refs})
+  assert.equal(out.copyTo,'02.29')
+  assert.equal(get('D3').suggest,day)
+  assert.equal(get('D5').suggest,103)
+  assert.equal(get('D6').suggest,210)
+  assert.equal(get('E5').suggest,50)
+  assert.equal(get('E6').suggest,130)
+  assert.deepEqual(['G20','G21','G22','G23'].map(a=>get(a).suggest),[100,30,40,10])
+  assert.equal(get('G24').suggest,'')
+  assert.equal(get('G30').suggest,8)
+  assert.equal(get('B30').suggest,'소모품')
+  assert.equal(get('G31').suggest,'')
+  assert.match(issues,/계좌 장부 간/)
+  assert.match(issues,/현금 장부 간/)
+  assert.match(issues,/1행을 합산에서 제외/)
+  assert.doesNotMatch(JSON.stringify(out),/비공개환자|비공개입금/)
+  const applied=preview('ledger',wb,{sources:refs,changes:{...apply(),F6:8}})
+  assert.equal(applied.stats['수입'],180)
+  assert.equal(applied.stats['금일잔액'],485)
+  assert.doesNotMatch(applied.issues,/상단 수입|상단 지출/)
+  assert.equal(JSON.stringify(wb),before)
+})
+test('같은 날짜 시트 중복 생성, 기존 지출 중복 입력 및 불완전한 서식 복제를 막는다',()=>{
+  const wb=book({'02.28':hospital(prior), '02.29':hospital(day,{G30:8})})
+  const same=preview('ledger',wb,{sources:sources()})
+  assert.equal(same.out.sheet,'02.29')
+  assert.equal(same.out.copyTo,undefined)
+  assert.equal(same.get('G31').suggest,undefined)
+  assert.match(same.issues,/기존 지출/)
+  const wrong=preview('ledger',wb,{selected:'02.28'})
+  assert.equal(wrong.out.sections.length,0)
+  assert.match(wrong.issues,/이미 있습니다/)
+  for(const [code,fields] of [['ledger',{D3:serial(prior),E4:'수입'}],['report',{E5:serial(prior),B2:'일일보고'}]]){
+    const bad=preview(code,book({'02.28':sheet(fields)}))
+    assert.equal(bad.out.copyTo,undefined)
+    assert.match(bad.issues,/범위를 찾지 못|합계 수식 위치/)
+    assert.equal(bad.out.sections.length,0)
+    assert.deepEqual(bad.apply(),{})
+    assert.doesNotMatch(bad.out.notes.join(' '),/복제/)
+  }
+})
+test('복제 시 원래 값은 한 번만 비우고 수동 재입력과 자동 제안은 유지한다',()=>{
+  const wb=book({'02.28':hospital(prior,{G24:45,G31:9})}),refs=sources()
+  const initial=preview('ledger',wb,{sources:refs})
+  assert.equal(initial.get('G24').suggest,'')
+  assert.equal(initial.get('G31').suggest,'')
+  const next=preview('ledger',wb,{sources:refs,changes:{D3:serial(day),G24:52,G31:9}})
+  assert.equal(next.get('G24').suggest,undefined)
+  assert.equal(next.get('G31').suggest,undefined)
+  assert.equal(next.get('G30').suggest,8)
+  assert.equal(next.get('E6').suggest,130)
+  assert.equal(next.out.copyTo,'02.29')
+})
+test('간단한 은행 원장은 세부 명세를 임의 분류하지 않고 수식 및 계좌이동 불일치를 알린다',()=>{
+  const wb=book({'02.28':hospital(prior,{G5:formula('D5+E5-F5',0),G26:11,G30:formula('5+6',11)})})
+  const {issues,get}=preview('ledger',wb,{sources:{bank:sources().bank}})
+  assert.equal(get('E6').suggest,131)
+  assert.equal(get('G20').suggest,undefined)
+  assert.equal(get('G30').locked,true)
+  assert.match(issues,/계좌 세부 내역/)
+  assert.match(issues,/이체 입금과 출금/)
+  assert.match(issues,/전일 G5/)
+  assert.match(issues,/잠긴 수식/)
+})
+const report=(date,overrides={})=>sheet({
+  B2:'총무과 일일 보고서',E5:serial(date),
+  B8:'당일휴가',B10:'익일휴가',C10:'총무',D10:'휴가자',B12:'구분',B13:'입사자',B14:'퇴사자',
+  '!merges':[{s:{c:1,r:7},e:{c:1,r:8}},{s:{c:1,r:9},e:{c:1,r:10}}],
+  C18:'병원비계좌수입',C19:'병원비현금수입',C20:'카드수입',D21:formula('SUM(D18:D20)'),
+  D27:formula('SUM(D24:D26)'),E34:formula('SUM(E31:E33)'),...overrides
+})
+test('총무 일일보고는 간병비 제외, 경리일보 카드 수입과 법인카드 지출 분리, 휴가 및 입퇴사 연동',()=>{
+  const refs=sources()
+  refs.ledger=[book({'02.29':hospital(day,{G24:70,G30:8,B30:'소모품',E30:'문구'})})]
+  refs.card=[book({'카드':sheet({E1:'이용일자',F1:'이용금액',H1:'사용내역',E2:day,F2:60,H2:'소모품',E3:day,F3:-12,E4:prior,F4:120})})]
+  refs.staff=[book({
+    '입사자(전체)':sheet({B3:'성명',C3:'부서',B4:'신규직원',C4:'총무',E4:day}),
+    '퇴사자(전체)':sheet({B3:'성명',C3:'부서',B4:'퇴사직원',C4:'총무',F4:day})
+  })]
+  const wb=book({'02.28':report(prior)})
+  const {out,get,apply}=preview('report',wb,{sources:refs})
+  assert.equal(out.copyTo,'02.29')
+  assert.equal(get('D8').suggest,'휴가자')
+  assert.equal(get('D10').suggest,'')
+  assert.equal(get('D13').suggest,'신규직원')
+  assert.equal(get('D14').suggest,'퇴사직원')
+  assert.equal(get('D18').suggest,100)
+  assert.equal(get('D19').suggest,40)
+  assert.equal(get('D20').suggest,70)
+  assert.equal(get('D24').suggest,8)
+  assert.equal(get('E31').suggest,60)
+  assert.equal(get('E32').suggest,-12)
+  const {stats}=preview('report',wb,{sources:refs,changes:apply()})
+  assert.deepEqual(stats,{'수입':210,'지출':8,'법인카드':48,'입퇴사':2})
+})
+test('총무 보고의 동일일 경리일보 대체 집계와 기입된 수입 차이 표시',()=>{
+  const refs={ledger:[book({'02.29':hospital(day,{G20:123,G22:23})})]}
+  const wb=book({'02.29':report(day,{D18:111})})
+  const {get,issues,out}=preview('report',wb,{sources:refs})
+  assert.equal(out.copyTo,undefined)
+  assert.equal(get('D18').suggest,123)
+  assert.equal(get('D19').suggest,23)
+  assert.match(issues,/D18의 원본 수입/)
+  assert.equal(get('D8').suggest,undefined)
+})
+const annual=overrides=>sheet({
+  A5:'기간 2032년 01월 01일 ~ 2032년 01월 31일',G6:'전일잔액',K6:'수입',O6:'지출',
+  A7:'현금',A8:'하나은행',A9:'총계',G7:10,K7:5,O7:3,G8:30,K8:4,O8:1,
+  A20:'현금',C20:day,S20:28,C21:prior,S21:2,A22:'하나',C22:'2032-01-12',S22:98,
+  S23:formula('SUM(S20:S22)'),A30:'하나',C30:serial(day),S30:4,S32:formula('SUM(S30:S31)'),
+  ...overrides
+})
+test('월별 경리일보는 윤년 말일·전월 이월과 수정 금액 반영, 다른 달 항목 제외',()=>{
+  const wb=book({'2032.01':annual(), '2032.02':annual()})
+  const {get,issues,out}=preview('ledger',wb,{changes:{S20:38}})
+  assert.equal(out.sheet,'2032.02')
+  assert.match(get('A5').suggest,/2032년 02월 29일$/)
+  assert.equal(get('G7').suggest,12)
+  assert.equal(get('G8').suggest,33)
+  assert.equal(get('K7').suggest,40)
+  assert.equal(get('O8').suggest,4)
+  assert.equal(get('K8').suggest,0)
+  assert.match(issues,/C22/)
+  assert.match(issues,/계정 합계/)
+})
+test('월별 계정을 바꾸면 하위 빈 계정도 변경을 따르고 이전 합계는 0으로 조정한다',()=>{
+  const wb=book({'2032.02':annual()})
+  const moved=preview('ledger',wb,{changes:{A20:'하나은행'}})
+  assert.equal(moved.get('K7').suggest,0)
+  assert.equal(moved.get('K8').suggest,30)
+  const split=preview('ledger',wb,{changes:{A21:'하나은행'}})
+  assert.equal(split.get('K7').suggest,28)
+  assert.equal(split.get('K8').suggest,2)
+  const redated=preview('ledger',wb,{changes:{C30:serial('2032-03-01')}})
+  assert.equal(redated.get('O8').suggest,0)
+})

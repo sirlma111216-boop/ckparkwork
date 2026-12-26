@@ -12,6 +12,7 @@ const ExcelDesk=(()=>{
       <div class="grow">${site(r.g)} <strong>${kinds[r.k]}</strong>
         <small>${esc(info?.name||'원본이 이 브라우저에 없습니다')} · ${r.ym}</small>
       </div>
+      ${FormStudio.link(r)}
       <button class="${r.s==='review'?'xl-warn':'accent'}" onclick="ExcelInbox.editDoc('${r.id}')">${r.s==='ok'?'등록됨':tags[r.s]}　›</button>
     </div>`
   }
@@ -42,6 +43,7 @@ const ExcelDesk=(()=>{
         ${task?btn(task.done?'결재 완료':`결재 단계 ${task.p}/4 ›`,'edit('+pool.indexOf(task)+')','accent'):''}
         ${a.pair?keyBtn('다시 대조',key,'recalc'):''}
         ${a.result?keyBtn('대조 결과 보기',key,'results','primary'):''}
+        ${FormStudio.links(a)}
       </div>
     </section>`
   }
@@ -55,6 +57,7 @@ const ExcelDesk=(()=>{
     const periods=[...new Set(Object.keys(db.xplan).map(k=>k.slice(0,7)))].sort().reverse()
     return `<div class="xl-view">
       ${ExcelInbox.viewBox()}
+      ${FormStudio.panel()}
       <div class="bar xl-line"><h2 class="grow">${+ym.slice(5)}월 자료 점검</h2>
         ${periods.length?`<select aria-label="등록한 달로 이동" onchange="if(this.value){group=-1;go(this.value+'-01')}"><option value="">등록한 달</option>${periods.map(v=>`<option>${v}</option>`).join('')}</select>`:''}
         <button class="xl-outline" onclick="ExcelDesk.addPlan()">＋ 확인 업무</button></div>
@@ -70,8 +73,8 @@ const ExcelDesk=(()=>{
       </section>
       <details class="xl-box"><summary>대조 기준과 자료 보관 방법</summary>
       <p>입금은 은행별 11개 열, 현금은 5개 열을 대조합니다. 정산 구역이 없는 단순 표는 입금일·입금자·금액 3개 열이 양쪽에 있을 때 비교합니다. 시트 구조나 은행이 다르면 연동되지 않을 수 있습니다.</p>
-      <p>엑셀에 저장된 수식 결과를 읽습니다. 계산 갱신이나 매크로 실행은 하지 않습니다. 분류는 시트명과 첫 부분을 참고합니다. 암호로 잠겨 읽을 수 없는 문서는 등록하지 않습니다.</p>
-      <p>한 번에 100개까지, 각 32MB 이하입니다. 이 브라우저의 사이트 데이터를 삭제하면 원본 사본과 대조 결과가 사라집니다. 원본은 별도로 보관하세요. 다른 기기에는 자료 상태와 일정만 공유됩니다.</p>
+      <p>자료 등록과 입금 대조에는 엑셀에 저장된 계산값을 사용합니다. 양식 작성에서는 지원하는 산식만 다시 계산하며 매크로는 실행하지 않습니다. 작성본을 Excel에서 열어 수식과 인쇄 범위를 확인하세요.</p>
+      <p>한 번에 100개까지, 각 32MB 이하입니다. 암호로 잠겨 읽을 수 없는 문서는 등록하지 않습니다. 이 브라우저의 사이트 데이터를 삭제하면 원본 사본과 대조 결과, 임시 저장한 입력이 사라집니다. 원본은 별도로 보관하세요. 다른 기기에는 자료 상태와 일정만 공유됩니다.</p>
       <p>결재 단계는 사람이 직접 확인합니다. 파일을 등록해도 결재나 지급이 자동 완료되지 않습니다.</p></details>
     </div>`
   }
@@ -134,7 +137,7 @@ const ExcelDesk=(()=>{
       <h3 class="${a.ok?'accent':'xl-warn'}">${esc(a.checks.join(' / ')||'자료 확인 완료')}</h3>
       ${a.result?keyBtn('대조 결과 보기',key,'results','primary'):''}
       ${a.docs.filter(r=>a.plan.needs.includes(r.k)).map(docRow).join('')}
-      <div class="bar xl-controls">${keyBtn('자료·일정 설정',key)}${keyBtn('엑셀 자료 열기',key,'jump','primary')}</div>`)
+      <div class="bar xl-controls">${FormStudio.links(a)}${keyBtn('자료·일정 설정',key)}${keyBtn('엑셀 자료 열기',key,'jump','primary')}</div>`)
   }
   function stageInfo(t){
     return (t.sheetKeys||[]).map(key=>{
