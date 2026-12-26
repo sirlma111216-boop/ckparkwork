@@ -133,7 +133,7 @@ async function flush(){
   } catch(e) {
     indicate('미저장','error')
     const error = e.code===413?'저장 용량을 초과했습니다.':e.code===422?'저장할 내용의 형식을 확인하세요.':
-      e.code===401?'전용 링크를 새 탭에서 다시 열어 주세요.':'연결이 끊겼습니다. 창을 닫지 마세요. 자동으로 다시 저장합니다.'
+      '연결이 끊겼습니다. 창을 닫지 마세요. 자동으로 다시 저장합니다.'
     notice(error,[['다시 저장',flush],['수정본 백업',backup]])
     if(![413,422].includes(e.code))timer=setTimeout(flush,10000)
   } finally {saving=false}
@@ -158,19 +158,11 @@ async function refresh(){
     else {indicate('동기화 완료','ok');bar.hidden=true}
   } catch(e){
     if(saving||dirty)return
-    if(e.code===401){
-      gate('이 기기에서 처음 사용할 때는 개인 전용 링크나 QR 코드로 열어 주세요.')
-      version=0
-    } else if(!version)gate('자료를 불러오지 못했습니다. 인터넷 연결을 확인한 후 다시 시도하세요.')
+    if(!version)gate('자료를 불러오지 못했습니다. 인터넷 연결을 확인한 후 다시 시도하세요.')
     else indicate('연결 확인 필요','error')
   } finally { reading=false }
 }
 
-window.disconnect = async function() {
-  if(dirty||saving)return alert('저장 완료 후 다시 시도하세요.')
-  if(!confirm('이 기기의 연결을 해제할까요? 다시 사용할 때 전용 링크가 필요합니다.'))return
-  try{await request('DELETE');location.replace('/')}catch{alert('연결 해제에 실패했습니다. 인터넷 연결을 확인하세요.')}
-}
 window.validBackup = validState
 window.localBackup = function() {
   const old=localStorage.getItem('haru1')
@@ -178,28 +170,12 @@ window.localBackup = function() {
   downloadData(JSON.parse(old),'이전-브라우저')
 }
 
-async function boot() {
-  const key=new URLSearchParams(location.hash.slice(1)).get('key')
-  if(key) {
-    try {
-      await request('POST',{'X-Device-Key':key})
-      history.replaceState(null,'',location.pathname)
-    } catch(e) {
-      if(e.code===401)history.replaceState(null,'',location.pathname)
-      gate(e.code===401?'유효한 전용 링크가 필요합니다.':'연결할 수 없습니다. 잠시 후 다시 시도하세요.')
-      return
-    }
-  }
-  await refresh()
-}
-// Pasting the device link into a tab on the same URL only changes its fragment.
-window.addEventListener('hashchange',()=>{
-  if(location.hash.startsWith('#key=')&&!dirty)location.reload()
-})
+// Remove obsolete fragments from legacy bookmarks.
+if(location.hash.startsWith('#key='))history.replaceState(null,'',location.pathname)
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true}})
 window.addEventListener('online',()=>dirty?flush():refresh())
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})
 window.addEventListener('focus',refresh)
 window.addEventListener('pageshow',e=>{if(e.persisted)refresh()})
 setInterval(()=>{if(version)refresh()},15000)
-boot()
+refresh()
