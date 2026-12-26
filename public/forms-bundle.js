@@ -117,7 +117,6 @@ const ClosingDesk=(()=>{
   }
   async function add(files){
     if(!files.length)return
-    if(files.length>100)return alert('한 번에 최대 100개씩 추가하세요.')
     state.result=null
     const {g,ym}=state
     let skipped=0,added=0
@@ -137,7 +136,6 @@ const ClosingDesk=(()=>{
     state.busy=false;paint()
   }
   async function inspect(rows){
-    if(rows.length>100)return alert('한 묶음에 최대 100개씩 선택하세요.')
     const {g,from,to,code}=state
     state.result=null
     const seen=new Set(),result=[]

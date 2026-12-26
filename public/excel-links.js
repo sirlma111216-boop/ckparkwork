@@ -57,6 +57,7 @@ const ExcelLinks=(()=>{
     if($('writer')?.open||$('modal')?.open||ExcelInbox.busy||!document.body.classList.contains('ready'))return
     if(view===6&&$('xl-live')&&!$('lk-query')?.value&&document.activeElement!==$('lk-query')){
       $('xl-live').outerHTML=panel()
+      if($('xl-month-index'))$('xl-month-index').outerHTML=ExcelDesk.monthIndex()
       progress(notice)
     }else if(view===0&&$('xl-live-day'))$('xl-live-day').outerHTML=dayPanel()
   }
@@ -366,5 +367,5 @@ const ExcelLinks=(()=>{
     window.addEventListener('focus',sync)
     document.addEventListener('visibilitychange',sync)
   }
-  return {rows,docs,sources,indexFolder,unlinkFolder,importFiles,pick,describe,connectedPath,read,write,openPath,launch,details,detach,panel,search,dayPanel,clear,start,refresh,pin,get notice(){return notice}}
+  return {rows,docs,sources,indexFolder,unlinkFolder,importFiles,pick,describe,connectedPath,read,write,openPath,launch,details,detach,panel,search,dayPanel,clear,start,refresh,pin,workerPool,get notice(){return notice}}
 })()

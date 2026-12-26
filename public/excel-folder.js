@@ -53,18 +53,20 @@ const ExcelFolder=(()=>{
     return granted?h:null
   }
   function panel(){
-    if(!supported)return `<section id="xf-panel" class="xl-box"><strong>회사 PC 파일 연결</strong>
-      <small>이 브라우저에서는 파일에 직접 저장할 수 없습니다. PC용 Chrome 또는 Edge를 이용하세요.</small><div id="xl-index-progress"></div></section>`
+    if(!supported)return `<section id="xf-panel" class="xl-box"><strong>업무 폴더 전체 등록</strong>
+      <small>하위 폴더까지 한 번에 사본을 등록합니다. 원본 자동 저장에는 PC용 Chrome 또는 Edge를 이용하세요.</small>
+      <input hidden type="file" multiple webkitdirectory id="xl-folder" onchange="ExcelInbox.scan(this.files,true)">
+      <button class="primary" onclick="$('xl-folder').click()">폴더 선택</button><div id="xl-index-progress"></div></section>`
     const disabled=(initializing||changing||pending)?'disabled':''
-    return `<section id="xf-panel" class="xl-box">
+    return `<section id="xf-panel" class="xl-box" ondragover="event.preventDefault()" ondrop="event.preventDefault();ExcelInbox.drop(event.dataTransfer)">
       <div class="bar"><div class="grow"><h3>PC 엑셀 자동 저장${folder?` <span class="xl-chip xl-ok">${esc(folder.name)}</span>`:''}</h3>
-        <small>${folder&&!permitted?'폴더를 다시 열 수 있게 읽기·쓰기를 허용하세요.':'업무 폴더와 하위 폴더의 엑셀을 연결합니다. 앱에서 입력한 내용은 연결한 파일에 자동 저장됩니다.'}</small>
+        <small>${folder&&!permitted?'폴더를 다시 열 수 있게 읽기·쓰기를 허용하세요.':'최상위 폴더만 선택하면 모든 하위 폴더의 엑셀 파일을 한 번에 등록합니다. 새 파일도 자동으로 찾습니다.'}</small>
       </div>
       <div class="bar">${folder?`<button class="primary" id="xf-browse" onclick="ExcelFolder.browse()" ${disabled}>${permitted?'폴더 파일 보기':'권한 다시 허용'}</button>
         ${permitted?`<button class="xl-outline" id="xf-refresh" onclick="ExcelFolder.refresh()" ${disabled}>새로고침</button>`:''}`:''}
-      <button class="${folder?'xl-outline':'primary'}" id="xf-open" onclick="ExcelFolder.open()" ${disabled}>${folder?'폴더 변경':'업무 폴더 연결'}</button>
+      <button class="${folder?'xl-outline':'primary'}" id="xf-open" onclick="ExcelFolder.open()" ${disabled}>${folder?'폴더 변경':'업무 폴더 전체 등록'}</button>
       ${folder?`<button id="xf-forget" onclick="ExcelFolder.forget()" ${disabled}>연결 해제</button>`:`<button class="xl-outline" id="xf-files" onclick="ExcelLinks.pick()" ${disabled}>파일 바로 연결</button>`}</div></div>
-      <small>원본 파일은 서버에 올리지 않습니다. 변경 전 사본은 이 브라우저에 백업합니다.</small>
+      <small>원본과 파일명은 회사 PC에만 보관합니다. 연결한 파일에 입력을 자동 저장하고 변경 전 사본을 백업합니다.</small>
       <small id="xf-status" role="status">${esc(progress)}</small>
       ${warning?`<small class="xl-warn" role="status">${esc(warning)}</small>`:''}
       <div id="xl-index-progress">${esc(ExcelLinks.notice||'')}</div>
@@ -185,7 +187,7 @@ const ExcelFolder=(()=>{
     folder=h;permitted=true
     await ExcelLinks.indexFolder(h,incoming,{partial:!!errors})
     files=incoming;indexed=true
-    status(files.length?`엑셀 파일 ${files.length.toLocaleString()}개 · 하위 폴더 포함`:'이 폴더에는 XLS · XLSX · XLSM · XLSB 파일이 없습니다.')
+    status(files.length?`하위 폴더 포함 총 ${files.length.toLocaleString()}개 등록`:'이 폴더에는 XLS · XLSX · XLSM · XLSB 파일이 없습니다.')
     if(picker)showList()
     return true
   }

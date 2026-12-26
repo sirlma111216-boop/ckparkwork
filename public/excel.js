@@ -13,7 +13,7 @@ const ExcelDesk=(()=>{
         <small>${esc(info?.name||'원본이 이 브라우저에 없습니다')} · ${r.ym}</small>
       </div>
       ${FormStudio.link(r)}
-      <button class="${r.s==='review'?'xl-warn':'accent'}" onclick="ExcelInbox.editDoc('${r.id}')">${r.s==='ok'?'등록됨':tags[r.s]}　›</button>
+      <button class="${r.s==='review'?'xl-warn':'accent'}" onclick="${r.linked?'ExcelLinks.details':'ExcelInbox.editDoc'}('${r.id}')">${r.linked?'PC 연결':r.s==='ok'?'등록됨':tags[r.s]}　›</button>
     </div>`
   }
   function findApproval(key){
@@ -48,36 +48,54 @@ const ExcelDesk=(()=>{
     </section>`
   }
   function viewBox(){
-    const ym=selected.slice(0,7)
-    const matchesGroup=g=>group<0||g===group
-    const plans=Object.keys(db.xplan).filter(k=>k.startsWith(ym+':')&&matchesGroup(split(k).g))
-      .map(inspect).sort((a,b)=>Number(a.plan.hidden)-Number(b.plan.hidden)||Number(b.pair)-Number(a.pair)||Number(a.ok)-Number(b.ok))
-    const docs=sites.filter(matchesGroup).flatMap(g=>records(ym,g))
-    const enabled=plans.filter(a=>!a.plan.hidden)
-    const periods=[...new Set(Object.keys(db.xplan).map(k=>k.slice(0,7)))].sort().reverse()
     return `<div class="xl-view">
       ${ExcelFolder.panel()}
       ${ExcelLinks.panel()}
       ${FormStudio.panel()}
       ${ExcelLinks.rows.size?`<details class="xl-box" ${ExcelInbox.pending||ExcelInbox.busy?'open':''}><summary>추가 자료를 사본으로 등록하기</summary>${ExcelInbox.viewBox()}</details>`:ExcelInbox.viewBox()}
+      ${monthIndex()}
+    </div>`
+  }
+  let offset=0,lastMonth=''
+  function changePage(n){
+    offset=Math.max(0,offset+n)
+    $('xl-month-index').outerHTML=monthIndex()
+    $('xl-month-files').scrollIntoView({block:'start'})
+  }
+  function monthIndex(){
+    const ym=selected.slice(0,7)
+    const matchesGroup=g=>group<0||g===group
+    const plans=Object.keys(db.xplan).filter(k=>k.startsWith(ym+':')&&matchesGroup(split(k).g))
+      .map(inspect).sort((a,b)=>Number(a.plan.hidden)-Number(b.plan.hidden)||Number(b.pair)-Number(a.pair)||Number(a.ok)-Number(b.ok))
+    const docs=sites.filter(matchesGroup).flatMap(g=>records(ym,g))
+    const local=ExcelLinks.docs().filter(r=>matchesGroup(r.g))
+    docs.push(...local.filter(r=>r.ym===ym&&!db.excel[r.id]))
+    if(lastMonth!==ym+group)offset=0
+    lastMonth=ym+group
+    const pages=Math.max(1,Math.ceil(docs.length/40))
+    offset=Math.min(offset,pages-1)
+    const enabled=plans.filter(a=>!a.plan.hidden)
+    const periods=[...new Set([...Object.keys(db.xplan).map(k=>k.slice(0,7)),...local.map(r=>r.ym)])].sort().reverse()
+    return `<div id="xl-month-index" class="xl-view">
       <div class="bar xl-line"><h2 class="grow">${+ym.slice(5)}월 자료 점검</h2>
         ${periods.length?`<select aria-label="등록한 달로 이동" onchange="if(this.value){group=-1;go(this.value+'-01')}"><option value="">등록한 달</option>${periods.map(v=>`<option>${v}</option>`).join('')}</select>`:''}
         <button class="xl-outline" onclick="ExcelDesk.addPlan()">＋ 확인 업무</button></div>
       <div class="xl-counts">${[['등록 파일',docs.length],['미등록 자료',enabled.reduce((n,a)=>n+a.missing.length,0)],['검토할 업무',enabled.filter(a=>!a.ok).length],['준비 완료',enabled.filter(a=>a.ok).length]].map(([n,v])=>`<div>${n}<b>${v}</b></div>`).join('')}</div>
       ${plans.length?`<div class="xl-cards">${plans.map(card).join('')}</div>`:
-        `<section class="xl-box xl-empty"><h3>자료를 넣으면 관련 업무의 일정을 만듭니다</h3>
-        <p>예를 들어 통장 입금내역과 병원비 입금내역을 함께 선택하면 차이가 난 행을 찾습니다. 급여대장을 등록하면 근태·이체명단 유무와 다음 달 결재 준비일을 확인합니다.</p>
+        `<section class="xl-box xl-empty"><h3>공유 일정에 자료 연결하기</h3>
+        <p>PC에 등록한 파일은 바로 작성할 수 있습니다. 공개 일정에도 표시하려면 파일명에서 일정에 연결을 선택하세요. 파일명과 금액은 PC에 남습니다.</p>
         <button class="accent" onclick="ExcelDesk.addPlan()">자료가 오기 전에 확인 일정부터 만들기 →</button></section>`}
-      <section class="xl-box">
+      <section class="xl-box" id="xl-month-files">
         <div class="bar"><h3 class="grow">등록한 자료 · ${docs.length}개</h3><button class="xl-outline" onclick="ExcelInbox.clear()">이 기기 자료 지우기</button></div>
         <p>자료 옆 상태를 눌러 분류를 바꾸거나 등록을 삭제할 수 있습니다. 대조에는 종류별로 가장 최근에 등록한 장부를 사용합니다. 한 사업장·월의 여러 은행은 원장 한 파일에서 시트로 구분해 주세요.</p>
-        ${docs.map(docRow).join('')||'<p>선택한 사업장과 월에 등록된 자료가 없습니다.</p>'}
+        ${pages>1?`<div class="bar"><button onclick="ExcelDesk.changePage(-1)" ${offset?'':'disabled'}>이전</button>${offset+1} / ${pages}<button onclick="ExcelDesk.changePage(1)" ${offset+1<pages?'':'disabled'}>다음</button></div>`:''}
+        ${docs.slice(offset*40,(offset+1)*40).map(docRow).join('')||'<p>선택한 사업장과 월에 등록된 자료가 없습니다.</p>'}
       </section>
       <details class="xl-box"><summary>대조 기준과 자료 보관 방법</summary>
       <p>입금은 은행별 11개 열, 현금은 5개 열을 대조합니다. 정산 구역이 없는 단순 표는 입금일·입금자·금액 3개 열이 양쪽에 있을 때 비교합니다. 시트 구조나 은행이 다르면 연동되지 않을 수 있습니다.</p>
       <p>자료 등록과 입금 대조에는 엑셀에 저장된 계산값을 사용합니다. 양식 작성에서는 지원하는 산식만 다시 계산하며 매크로는 실행하지 않습니다. 작성본을 Excel에서 열어 수식과 인쇄 범위를 확인하세요.</p>
       <p>업무 폴더를 한 번 연결하면 하위 폴더까지 자동으로 찾습니다. 자주 쓰는 장부의 파일명을 눌러 오늘 실행에 고정하세요. 일정에도 표시하려면 파일 설정의 일정에 연결을 누르세요. 폴더 안 파일은 자동으로 공개 일정에 등록되지 않습니다.</p>
-      <p>사본 등록은 한 번에 100개까지 가능합니다. 폴더 연결에는 개수 제한이 없습니다. 편집은 각 32MB 이하의 XLS·XLSX·XLSM을 지원합니다. 암호로 잠긴 문서는 열지 않습니다. 브라우저의 사이트 데이터를 지우면 연결 정보·백업·임시 입력이 사라집니다. PC의 업무 파일은 유지됩니다.</p>
+      <p>폴더 전체 등록은 개수 제한이 없습니다. 편집은 각 32MB 이하의 XLS·XLSX·XLSM을 지원합니다. 암호로 잠긴 문서는 열지 않습니다. 브라우저의 사이트 데이터를 지우면 연결 정보·백업·임시 입력이 사라집니다. PC의 업무 파일은 유지됩니다.</p>
       <p>결재 단계는 사람이 직접 확인합니다. 파일을 등록해도 결재나 지급이 자동 완료되지 않습니다.</p></details>
     </div>`
   }
@@ -205,5 +223,5 @@ const ExcelDesk=(()=>{
     }
     draw()
   }
-  return {viewBox,addPlan,settings,jump,review,stageInfo,reminders,results,recalc:ExcelInbox.recalc}
+  return {viewBox,monthIndex,changePage,addPlan,settings,jump,review,stageInfo,reminders,results,recalc:ExcelInbox.recalc}
 })()
