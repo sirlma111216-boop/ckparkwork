@@ -82,7 +82,7 @@ function dailyView(d, filteredHTML) {
     const prep = tasks.filter(t => t.d > d && t.next <= d)
     const later = tasks.filter(t => t.d > d && t.next > d)
     const html = now.map(row).join('') +
-      (prep.length ? '<h4>준비 · 결재</h4>' + prep.map(row).join('') : '') +
+      (prep.length ? '<section class="prep-panel"><h4>준비 · 결재</h4>' + prep.map(row).join('') + '</section>' : '') +
       (later.length ? '<details><summary>다음 단계 예정 '+later.length+'건</summary>'+later.map(row).join('')+'</details>' : '')
     return {count: tasks.length, html}
   }

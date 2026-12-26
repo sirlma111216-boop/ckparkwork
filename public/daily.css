@@ -40,10 +40,16 @@ body[data-view="0"] #board:has(#day-desk) {
 .shared-tasks details{margin-top:6px;border-bottom:none}
 .shared-tasks summary{color:#304b68;padding-inline:3px}
 .shared-tasks>summary{font-size:17px;padding-block:6px}
-.site-zone{background:var(--bg);border-color:var(--c);border-color:color-mix(in srgb,var(--c) 24%,white)}
+.site-zone{--zone-x:20px;--zone-y:16px;padding:var(--zone-y) var(--zone-x);background:var(--bg);border-color:var(--c);border-color:color-mix(in srgb,var(--c) 24%,white)}
 .site-zone h3,.site-zone em{color:var(--c)}
 .site-zone em{background:#fff;padding:2px 8px;border-radius:12px}
-.site-zone h4,.shared-tasks h4{margin:14px 0 6px;color:var(--c,#40556d);font-size:15px}
+.prep-panel{background:#e4e6e9;color:#1a2b43;border-top:1px solid #cbd0d6;margin-top:14px;min-width:0}
+.prep-panel h4{margin:0 0 8px;color:#404752;font-size:16px}
+.site-zone:has(>.prep-panel:last-child){display:flex;flex-direction:column}
+.site-zone .prep-panel{margin-inline:calc(-1 * var(--zone-x));padding:12px var(--zone-x) var(--zone-y)}
+.site-zone .prep-panel:last-child{flex:1;margin-bottom:calc(-1 * var(--zone-y));border-radius:0 0 15px 15px}
+.shared-tasks .prep-panel{border:1px solid #cbd0d6;border-radius:12px;padding:12px}
+.shared-tasks .prep-panel .row{background:white;border:0;border-radius:10px;padding:6px 9px;margin:8px 0 0}
 .site-zone .row{padding:5px 12px;margin:8px 0 0;background:white;border:0;border-radius:10px;min-width:0}
 .site-zone details{border:none;margin-top:4px;padding-bottom:0}
 .site-zone summary{color:var(--c);font-size:15px}
@@ -77,7 +83,8 @@ body[data-view="0"] #board:has(#day-desk) {
   #day-desk{gap:12px}
   .day-priority{order:-1}
   .day-tools{grid-template-columns:minmax(280px,1fr) minmax(0,1fr);align-items:start;gap:12px}
-  .day-card,.site-zone{padding:12px 14px}
+  .day-card{padding:12px 14px}
+  .site-zone{--zone-y:12px;--zone-x:14px}
   .picker-grid button{min-height:39px}
 }
 @media(max-width:660px){
@@ -92,14 +99,14 @@ body[data-view="0"] #board:has(#day-desk) {
 @media(max-width:360px){
   .day-picker{padding-inline:8px}
   .picker-grid button{min-height:37px}
-  .site-zone{padding-inline:9px}
+  .site-zone{--zone-x:9px}
 }
 /* Show all three sites side by side when each column has room for long titles. */
 @media(min-width:1160px){
   main:has(#day-desk){max-width:1680px}
   .day-feed:has(.site-zone:nth-of-type(3)){grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
   .day-feed .day-card{grid-column:1/-1}
-  .day-feed .site-zone{padding:10px 12px}
+  .day-feed .site-zone{--zone-y:10px;--zone-x:12px}
   .site-zone .day-title button{padding:6px 8px}
   .site-zone .row{padding:6px 9px;gap:5px;align-items:start}
   .site-zone .row .check{margin-top:8px}
