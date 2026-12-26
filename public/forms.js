@@ -15,7 +15,7 @@ const FormStudio=(()=>{
     fees:{title:'상가 관리비',hint:'총괄표와 명세서 검산',site:1,target:['feeTotal','feeDetail'],refs:['feeTotal','feeDetail'],
       tip:'총괄표와 점포별 명세서 중 수정할 파일을 선택하고, 다른 한 파일을 비교 자료로 지정하세요. 월 전체와 일할 자료는 따로 검산하세요.'},
     ledger:{title:'경리일보',hint:'전일 잔액과 입출금',site:2,target:['ledger'],refs:['receipt','cash','bank','ledger','monthly'],
-      tip:'사업장과 작성일을 정하고 입금 장부를 연결하세요. 같은 달의 일별 시트가 없는 경우 기존 양식을 복제합니다.'},
+      tip:'병원 경리일보의 수입 명세와 지출 명세에 한 번 입력하세요. 업무 폴더에 같은 달 총무과 일일보고서와 수입지출내역이 있으면 함께 저장합니다.'},
     report:{title:'총무과 일일보고서',hint:'수입·지출·인사·카드',site:2,target:['report'],refs:['ledger','receipt','cash','bank','staff','card','report'],
       tip:'작성일과 같은 날의 경리일보, 입금·현금 장부와 인사·카드 내역을 연결해 보고할 항목을 제안받으세요.'},
     care:{title:'간병비 정산',hint:'근무일·수당·공제',site:2,target:['carePay','careWork'],refs:['carePay','careWork'],
@@ -93,6 +93,7 @@ const FormStudio=(()=>{
       if(savedRefs&&target?.ym===ym)for(const r of refs)if(savedRefs.includes(r.id)&&r.ym===ym)s.selected.add(r.id)
       const seen=new Set()
       for(const r of refs){
+        if(target?.linked&&s.code==='ledger'&&g===2&&r.k==='monthly')continue
         if(r.direct||r.ym!==ym||r.k===s.kind||seen.has(r.k)||r.s==='review'||s.code==='workbook')continue
         if(refs.filter(a=>a.k===r.k&&a.ym===ym).length>1)continue
         seen.add(r.k);s.selected.add(r.id)

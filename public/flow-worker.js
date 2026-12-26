@@ -1,0 +1,53 @@
+'use strict'
+// A short-lived local worker for one saved ledger version. Reuse the parsed
+// detail rows for both destinations. No workbook travels over the network.
+self.FormDrivers=Object.create(null)
+importScripts('vendor/xlsx.full.min.js','excel-match.js','forms-package.js','forms-daily.js',
+  'flow-source.js','flow-report.js','flow-monthly.js')
+let source
+let editedRows
+async function readBook(file){
+  const bytes=new Uint8Array(await file.arrayBuffer())
+  if(bytes[0]===0x50)OfficePackage.open(bytes)
+  else if(bytes[0]!==0xd0||bytes[1]!==0xcf)throw Error('format')
+  return XLSX.read(bytes,{type:'array',cellFormula:true,cellDates:false,cellNF:true,cellText:true,
+    cellStyles:true,cellHTML:false,bookVBA:false})
+}
+// Historical sheets can contain transactions the office combined, split or
+// excluded by hand. A normal save must not backfill unrelated historical rows.
+function projection(kind,previous){
+  const report=kind==='report'
+  const result=report?{...source,income:{...source.reportIncome},holdTypes:source.reportHoldTypes,
+    receipts:source.receipts.filter(r=>r.reportDay===source.day)}:{...source,income:{...source.income}}
+  if(!editedRows)return result
+  const owned=Object.keys(previous?.records||{})
+  const touched=row=>editedRows.has(row.id.slice(1))
+  const types=new Set(owned.filter(k=>k.startsWith(source.day+':income:')).map(k=>k.split(':')[2].split('-')[0]))
+  for(const r of source.receipts)if(touched(r)){
+    const cashCare=report&&r.type==='care'&&/현금/.test(r.category)
+    types.add(cashCare?'cash':r.type)
+  }
+  // Keep all same-category receipts when computing the day's new total.
+  for(const k of Object.keys(result.income))if(!types.has(k))delete result.income[k]
+  result.expenses=source.expenses.filter(r=>touched(r)||owned.includes(source.day+':expense:'+r.id))
+  return result
+}
+self.onmessage=async({data:job})=>{
+  try{
+    const {file,day,kind,previous}=job
+    const wb=await readBook(file)
+    if(kind==='ledger'){
+      editedRows=job.full?null:new Set(job.edited.map(a=>a.replace(/^[A-Z]+/,'')))
+      source=FlowSource.read({wb,day,sheet:job.sheet,edited:job.edited})
+      const {valid,issues,notes}=source
+      postMessage({result:{valid,issues,notes}})
+      return
+    }
+    if(!source?.valid||source.day!==day)throw Error('source')
+    const planner=kind==='report'?FlowReport:FlowMonthly
+    const plan=planner.plan({wb,day,previous,sourceDay:day,source:projection(kind,previous)})
+    postMessage({result:plan})
+  }catch{
+    postMessage({error:'연결 장부를 읽지 못했습니다. 암호, 시트와 양식을 확인하세요.'})
+  }
+}

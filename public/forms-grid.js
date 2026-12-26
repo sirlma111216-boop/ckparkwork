@@ -24,6 +24,10 @@ class FormGrid {
     if(input.linkId){
       this.dirty=false
       this.auto=new FormAutoSave(this,draft)
+      if(input.code==='ledger'&&input.g===2){
+        this.flow=new FlowSync(this)
+        await this.flow.init()
+      }
     }else if(draft?.linked)this.recovery={linked:true,expected:draft.expected,original:draft.original,day:input.day}
     this.paint()
     this.root.scrollTop=0
@@ -117,7 +121,8 @@ class FormGrid {
     this.pending=this.cellList.filter(c=>!c.locked&&c.suggest!==undefined&&String(c.suggest)!==String(c.value))
     const notes=[...new Set(m.notes||[])],issues=[...new Set(m.issues||[])]
     const start=this.auto&&['ledger','report'].includes(this.input.code)?Math.max(0,m.sections.findIndex(s=>s.title===(this.input.code==='ledger'?'계정별 자금 현황':'수입 보고'))):0
-    if(!this.section||!this.sectionsFor().some(s=>s.id===this.section))this.section=this.pending.length?'suggest':'s'+start
+    const income=this.flow?m.sections.findIndex(s=>s.title==='수입 명세'):-1
+    if(!this.section||!this.sectionsFor().some(s=>s.id===this.section))this.section=income>=0?'s'+income:this.pending.length?'suggest':'s'+start
     const sheetOptions=m.sheets.map((s,i)=>`<option value="${i}" ${m.sheet===s?'selected':''}>${esc(s)}</option>`).join('')
     const inputs=this.input.refs.map(r=>r.file.name)
     this.root.innerHTML=`<div class="fs-top">
@@ -131,6 +136,7 @@ class FormGrid {
         ${this.auto?'<small>Excel에서는 이 장부를 닫아 두세요.</small>':''}
         <small>참고 자료 ${inputs.length}개${inputs.length?' · '+esc(inputs.join(' · ')):''}</small></div>
         <label>${m.copyTo?'복제 기준':'작성 시트'}<select id="fs-sheet">${sheetOptions}</select></label></div>
+        ${this.flow?'<section id="flow-panel" aria-label="연관 장부 자동 반영"></section>':''}
         ${m.copyTo?`<p class="fs-tip"><b>${esc(m.sheet)} → ${esc(m.copyTo)} 새 시트</b>　이전 거래를 비우고 날짜를 바꿉니다. ${this.auto?'첫 입력이나 지금 저장을 누르면 PC에 반영됩니다.':''}${this.auto&&this.input.code==='ledger'?' 확인된 전일·전월 잔액을 이월했습니다.':''}</p>`:''}
         ${m.stats?.length?`<div class="fs-stats">${m.stats.map(([k,v,u])=>`<div><small>${esc(k)}</small><strong>${esc(this.display(v))}</strong> ${esc(u)}</div>`).join('')}</div>`:''}
         ${issues.length?`<details class="fs-issues" ${this.issuesOpen??(this.auto?!m.sections.length:issues.length<=3)?'open':''}><summary>확인할 항목 ${issues.length}건 · ${esc(issues[0].slice(0,85))}</summary><ul>${issues.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></details>`:''}
@@ -141,9 +147,10 @@ class FormGrid {
         <div id="fs-section"></div>
         <p>수식 셀과 병합된 보조 칸은 보호합니다. 제안은 원본과 금액·기간을 대조한 뒤 반영하세요. 임시 저장과 파일 생성은 이 기기에서만 처리합니다.</p>
       </div>
-      <div class="fs-bottom"><div class="grow"><small id="fs-progress" role="status"></small>${this.auto?'<strong role="status" id="lk-state"></strong>':''}</div>
+      <div class="fs-bottom"><div class="grow"><small id="fs-progress" role="status"></small>${this.auto?'<strong role="status" id="lk-state"></strong>':''}${this.flow?'<small id="flow-foot"></small>':''}</div>
       <button id="fs-save" class="${this.auto?'primary':'xl-outline'}">${this.auto?'지금 저장':'임시 저장'}</button><button id="fs-download" class="${this.auto?'xl-outline':'primary'}">${this.auto?'사본 ↓':'엑셀 내려받기 ↓'}</button></div>`
     this.status()
+    this.flow?.paint()
     const box=this.root.querySelector('.fs-issues')
     if(box)box.ontoggle=()=>this.issuesOpen=box.open
     $('fs-close').onclick=this.close
@@ -177,11 +184,12 @@ class FormGrid {
     $('fs-fill').onclick=()=>this.apply()
     $('fs-reset').onclick=async()=>{
       if(this.auto){
-        if(this.working||this.auto.running||!confirm('편집기를 열기 직전의 엑셀 파일로 되돌릴까요? 이번에 PC에 쓴 변경도 되돌립니다.'))return
+        if(this.working||this.auto.running||!confirm('편집기를 열기 직전의 엑셀 파일로 되돌릴까요? 이번에 PC에 쓴 변경도 되돌립니다.'+(this.flow?.undo.size?' 이번에 반영한 연관 장부도 함께 되돌립니다.':'')))return
         this.working=true
         try{
           clearTimeout(this.auto.timer)
           if(this.auto.written)await ExcelLinks.write(this.input.linkId,this.auto.expected,this.input.file,this.input.day,this.input.refIds)
+          if(this.flow?.undo.size)await this.flow.restore()
           await SheetStore.commit([],[this.draftId])
           this.back()
         }catch(e){alert(e.message)}finally{this.working=false}

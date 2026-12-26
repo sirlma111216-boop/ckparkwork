@@ -52,11 +52,28 @@ const ExcelFolder=(()=>{
     if(permitted!==granted){permitted=granted;update()}
     return granted?h:null
   }
+  const count=n=>n.toLocaleString('ko-KR')+'개'
+  const problems=()=>ExcelLinks.problems?.()||[]
+  const issueCount=list=>list.reduce((n,x)=>n+x.count,0)
+  function issues(){
+    const list=problems(),total=issueCount(list)
+    if(!total)return ''
+    const disabled=initializing||changing||pending?'disabled':''
+    return `<div class="xf-issue-head">
+      <button type="button" id="xf-show-issues" data-issue="all-issues" onclick="ExcelFolder.browse(this.dataset.issue)" ${disabled}>
+        <strong>열기 제한 ${count(total)}</strong> <span>원인별로 보기 ›</span>
+      </button>
+      <button type="button" class="xl-outline" id="xf-retry" onclick="ExcelLinks.retryErrors()" ${disabled}>다시 확인</button>
+    </div>
+    <div class="xf-causes" role="group" aria-label="원인별 파일 보기">${list.map(r=>
+      `<button type="button" data-issue="${esc(r.code)}" title="${esc(r.help)}" onclick="ExcelFolder.browse(this.dataset.issue)" ${disabled}>${esc(r.label)} <b>${count(r.count)}</b></button>`
+    ).join('')}</div>`
+  }
   function panel(){
     if(!supported)return `<section id="xf-panel" class="xl-box"><strong>업무 폴더 전체 등록</strong>
       <small>하위 폴더까지 한 번에 사본을 등록합니다. 원본 자동 저장에는 PC용 Chrome 또는 Edge를 이용하세요.</small>
       <input hidden type="file" multiple webkitdirectory id="xl-folder" onchange="ExcelInbox.scan(this.files,true)">
-      <button class="primary" onclick="$('xl-folder').click()">폴더 선택</button><div id="xl-index-progress"></div></section>`
+      <button class="primary" onclick="$('xl-folder').click()">폴더 선택</button><div id="xl-index-progress"></div><div id="xf-issues"></div></section>`
     const disabled=(initializing||changing||pending)?'disabled':''
     return `<section id="xf-panel" class="xl-box" ondragover="event.preventDefault()" ondrop="event.preventDefault();ExcelInbox.drop(event.dataTransfer)">
       <div class="bar"><div class="grow"><h3>PC 엑셀 자동 저장${folder?` <span class="xl-chip xl-ok">${esc(folder.name)}</span>`:''}</h3>
@@ -70,6 +87,7 @@ const ExcelFolder=(()=>{
       <small id="xf-status" role="status">${esc(progress)}</small>
       ${warning?`<small class="xl-warn" role="status">${esc(warning)}</small>`:''}
       <div id="xl-index-progress">${esc(ExcelLinks.notice||'')}</div>
+      <div id="xf-issues">${issues()}</div>
     </section>`
   }
   function close(){
@@ -202,7 +220,7 @@ const ExcelFolder=(()=>{
     const year=[...text.matchAll(/(?:^|[^\d])((?:19|20)\d\d)(?!\d)/g)].at(-1)?.[1]
     return month?(year||'')+'-'+month.padStart(2,'0'):''
   }
-  async function browse(){
+  async function browse(reason=''){
     if(!folder)return open()
     const h=await resume()
     if(!h)return
@@ -217,23 +235,46 @@ const ExcelFolder=(()=>{
       <h2 id="xf-heading">${esc(folder.name)}</h2></div><button id="xf-close" aria-label="폴더 닫기">닫기 ✕</button></div>
       <div class="xf-filters"><label>파일·폴더 검색<input type="search" id="xf-query" autocomplete="off" placeholder="예) 상가 관리비"></label>
         <label>경로에 표시된 월<input type="month" id="xf-month"></label>
+        <label>열기 상태<select id="xf-issue"></select></label></div>
+      <div class="xf-meta"><small id="xf-count" role="status"></small>
         <button id="xf-reset" class="xl-outline">필터 초기화</button></div>
-      <small id="xf-count" role="status"></small>
       <div id="xf-list"></div>
       <div class="bar xf-bottom"><span class="grow"></span><button id="xf-prev" class="xl-outline">이전</button><span id="xf-page"></span>
         <button id="xf-next" class="xl-outline">다음</button></div>`
     document.body.append(dialog)
     dialog.oncancel=e=>{e.preventDefault();close()}
     $('xf-close').onclick=close
-    $('xf-query').oninput=filter
-    $('xf-month').onchange=filter
-    $('xf-reset').onclick=()=>{$('xf-query').value='';$('xf-month').value='';filter()}
+    $('xf-query').oninput=()=>filter()
+    $('xf-month').onchange=()=>filter()
+    $('xf-issue').onchange=()=>filter()
+    $('xf-reset').onclick=()=>{$('xf-query').value='';$('xf-month').value='';$('xf-issue').value='';filter()}
     $('xf-prev').onclick=()=>{picker.page--;page()}
     $('xf-next').onclick=()=>{picker.page++;page()}
     dialog.showModal()
+    issueOptions(reason)
     showList()
-    picker.timer=setInterval(describe,2000)
+    picker.timer=setInterval(()=>{
+      if(!picker)return
+      issueOptions()
+      if($('xf-issue').value)filter(true)
+      else describe()
+    },2000)
     $('xf-query').focus()
+  }
+  function issueOptions(reason=$('xf-issue').value){
+    const select=$('xf-issue'),list=problems(),total=issueCount(list)
+    const options=[['','전체 파일'],['all-issues','열기 제한 전체 · '+count(total)],...list.map(x=>[x.code,x.label+' · '+count(x.count)])]
+    // Keep a selected reason at zero if a recheck resolved its last error.
+    // Returning to the full list automatically would be misleading.
+    if(reason&&!options.some(([k])=>k===reason)){
+      const previous=select.selectedOptions[0]?.textContent.split(' · ')[0]
+      options.push([reason,(previous||'확인한 항목')+' · 0개'])
+    }
+    const signature=JSON.stringify(options)
+    if(picker.optionSignature===signature)return
+    picker.optionSignature=signature
+    select.innerHTML=options.map(([k,label])=>`<option value="${esc(k)}">${esc(label)}</option>`).join('')
+    select.value=reason
   }
   function showList(){
     const center=selected.slice(0,7)
@@ -245,19 +286,37 @@ const ExcelFolder=(()=>{
     }).sort((a,b)=>a.rank-b.rank||collator.compare(a.path,b.path))
     filter()
   }
-  function filter(){
+  function filter(keepPage=false){
     const query=$('xf-query').value.trim().split(/\s+/).map(norm)
-    const ym=$('xf-month').value
-    picker.page=0
-    picker.matches=picker.rows.filter(r=>(!ym||r.ym===ym||r.ym===ym.slice(-3))&&query.every(q=>r.search.includes(q)))
+    const ym=$('xf-month').value,reason=$('xf-issue').value
+    const matches=picker.rows.filter(r=>{
+      if(ym&&r.ym!==ym&&r.ym!==ym.slice(-3)||!query.every(q=>r.search.includes(q)))return false
+      if(!reason)return true
+      const problem=ExcelLinks.problem?.(folder.name,r.path)
+      return reason==='all-issues'?!!problem:problem?.code===reason
+    })
+    if(keepPage&&matches.length===picker.matches?.length&&matches.every((r,i)=>r===picker.matches[i])){
+      describe()
+      return
+    }
+    picker.page=keepPage?Math.min(picker.page,Math.max(0,Math.ceil(matches.length/size)-1)):0
+    picker.matches=matches
     page()
   }
   function describe(){
     if(!picker)return
     const {visible}=picker
     $('xf-list').querySelectorAll('[data-desc]').forEach(el=>{
-      const text=ExcelLinks.describe(folder.name,visible[+el.dataset.desc].path)||'분류 중'
-      if(el.textContent!==text)el.textContent=text
+      const {path,name}=visible[+el.dataset.desc],problem=ExcelLinks.problem?.(folder.name,path)
+      const row=el.closest('.xf-doc'),button=row.querySelector('[data-xf]')
+      const text=problem?.label||ExcelLinks.describe(folder.name,path)||'분류 중'
+      const help=problem?.help||''
+      if(el.textContent===text&&row.querySelector('.xf-help').textContent===help&&row.classList.contains('xf-limited')===!!problem)return
+      row.classList.toggle('xf-limited',!!problem)
+      el.textContent=text
+      row.querySelector('.xf-help').textContent=help
+      button.textContent=problem?'파일 정보':'열기'
+      button.setAttribute('aria-label',name+' '+button.textContent)
     })
   }
   function page(){
@@ -266,7 +325,7 @@ const ExcelFolder=(()=>{
     const visible=picker.visible=matches.slice(at*size,(at+1)*size)
     const list=$('xf-list')
     list.innerHTML=visible.map((r,i)=>`<div class="xf-doc"><div class="grow"><strong>${esc(r.name)}</strong><small>${esc(r.prefix||'최상위 폴더')}</small>
-      <small data-desc="${i}"></small></div><button class="xl-outline" data-xf="${i}" aria-label="${esc(r.name)} 열기">열기</button></div>`).join('')||'<p>조건에 맞는 파일이 없습니다. 검색어나 월을 바꿔 보세요.</p>'
+      <small data-desc="${i}"></small><small class="xf-help"></small></div><button class="xl-outline" data-xf="${i}" aria-label="${esc(r.name)} 열기">열기</button></div>`).join('')||'<p>조건에 맞는 파일이 없습니다. 필터를 초기화하면 전체 목록을 볼 수 있습니다.</p>'
     list.scrollTop=0
     describe()
     $('xf-count').textContent=`${matches.length.toLocaleString()}개 / 전체 ${rows.length.toLocaleString()}개 · ${selected.slice(0,7)}에 가까운 순`
@@ -280,5 +339,5 @@ const ExcelFolder=(()=>{
       catch{alert('연결한 파일을 열 수 없습니다. 파일 위치와 접근 권한을 확인하세요.')}
     })
   }
-  return {panel,open,browse,forget,refresh,root,rescan}
+  return {panel,issues,open,browse,forget,refresh,root,rescan}
 })()

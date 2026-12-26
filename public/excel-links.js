@@ -35,6 +35,33 @@ const ExcelLinks=(()=>{
   const alive=r=>!!r?.handle&&!r.missing
   const add=r=>{rows.set(r.id,r);if(r.rootName)paths.set(key(r.rootName,r.path),r)}
   const connectedPath=(root,path)=>alive(paths.get(key(root,path)))
+  const reasons={
+    password:['열기 암호','파일은 연결돼 있습니다. 암호가 필요한 자료는 Excel에서 직접 열어 보세요. 앱은 암호를 받거나 저장하지 않습니다.'],
+    html:['웹 표(HTML)','확장자만 엑셀이고 내용은 웹 표입니다. 필요하면 Excel에서 열어 .xlsx 사본으로 저장하세요.'],
+    large:['32MB 초과','파일 하나의 편집 한도는 32MB입니다. 원본은 Excel에서 확인하세요.'],
+    binary:['XLSB','Excel에서 XLSX 또는 XLSM 사본으로 저장하면 앱에서 읽을 수 있습니다.'],
+    permission:['권한 필요','업무 폴더의 읽기·쓰기 권한을 확인해 주세요.'],
+    missing:['파일 위치 변경','이동 또는 삭제된 파일인지 확인한 뒤 폴더를 새로고침하세요.'],
+    read:['일시적 읽기 오류','다른 프로그램에서 닫고 파일 동기화를 확인한 뒤 다시 검사하세요.'],
+    format:['형식 확인','Excel에서 파일이 정상적으로 열리는지 확인하세요.']
+  }
+  function issue(r){
+    if(!alive(r)||!r.rootName||!r.error)return null
+    const code=Object.hasOwn(reasons,r.problemCode)?r.problemCode:/암호/.test(r.error)?'password':'format'
+    const [label,help]=reasons[code]
+    return {code,label,help}
+  }
+  const problem=(root,path)=>issue(paths.get(key(root,path)))
+  function problems(){
+    const totals=new Map()
+    for(const r of paths.values()){
+      const entry=issue(r)
+      if(!entry)continue
+      if(!totals.has(entry.code))totals.set(entry.code,{...entry,count:0})
+      totals.get(entry.code).count++
+    }
+    return [...totals.values()].sort((a,b)=>b.count-a.count)
+  }
   function describe(root,path){
     const r=paths.get(key(root,path))
     return !r?'연결 대기':r.error||[groups[r.g],r.ym,kinds[r.k],r.checked?'':'분류 중'].filter(Boolean).join(' · ')
@@ -52,6 +79,11 @@ const ExcelLinks=(()=>{
   function progress(text){
     notice=text
     if($('xl-index-progress'))$('xl-index-progress').textContent=text
+    const box=$('xf-issues')
+    if(box){
+      const content=ExcelFolder.issues()
+      if(content!==box.innerHTML)box.innerHTML=content
+    }
   }
   function refresh(){
     if($('writer')?.open||$('modal')?.open||ExcelInbox.busy||!document.body.classList.contains('ready'))return
@@ -70,11 +102,11 @@ const ExcelLinks=(()=>{
     return {close,run:job=>new Promise((resolve,reject)=>{
       if(++n%80===0)close()
       worker ||= new Worker('excel-worker.js')
-      const fail=()=>{clearTimeout(timer);close();reject(Error('분류 중 오류가 발생했습니다.'))}
+      const fail=()=>{clearTimeout(timer);close();reject(Object.assign(Error('분류 중 오류가 발생했습니다.'),{code:'read'}))}
       const timer=setTimeout(fail,60000)
       worker.onmessage=({data})=>{
         clearTimeout(timer)
-        if(data.error)reject(Error(data.error));else resolve(data.data)
+        if(data.error)reject(Object.assign(Error(data.error),{code:data.code}));else resolve(data.data)
       }
       worker.onerror=fail
       worker.postMessage(job)
@@ -82,29 +114,32 @@ const ExcelLinks=(()=>{
   }
   function stamp(file){return {at:file.lastModified,size:file.size}}
   function classified(r,info,file){
-    Object.assign(r,stamp(file),{hash:info.hash,sheets:info.sheets,checked:true,error:'',warnings:info.warnings})
+    Object.assign(r,stamp(file),{hash:info.hash,sheets:info.sheets,checked:true,error:'',problemCode:'',warnings:info.warnings,flowMonths:info.flowMonths})
     if(!r.fixed)Object.assign(r,{g:info.g,k:info.kind,ym:info.ym,s:info.warnings.length||info.confidence==='low'?'review':'ok'})
   }
   async function examine(r,worker,force=false){
     const before=r.hash
     try{
       const file=await r.handle.getFile()
-      if(!force&&r.checked&&r.at===file.lastModified&&r.size===file.size&&(!r.error||r.skip))return false
+      if(!force&&r.checked&&r.at===file.lastModified&&r.size===file.size&&(!r.error||r.skip&&r.problemCode)&&
+        (r.k!=='monthly'||r.flowMonths||r.fixed||r.skip))return false
       Object.assign(r,stamp(file),{skip:false})
-      if(file.size>33554432)throw Error('32MB 초과 · Excel에서 확인')
-      if(/\.xlsb$/i.test(file.name))throw Error('XLSB · XLSX로 저장 후 연결')
+      if(file.size>33554432)throw Object.assign(Error('32MB 초과 · Excel에서 확인'),{code:'large'})
+      if(/\.xlsb$/i.test(file.name))throw Object.assign(Error('XLSB · XLSX로 저장 후 연결'),{code:'binary'})
       const info=await worker.run({file,path:r.path,ym:r.ym,action:'scan'})
       if(r.hash!==before)return false
       if(before&&before!==info.hash)r.changed=true
       classified(r,info,file)
     }catch(e){
       if(r.hash!==before)return false
-      r.error=e.name==='NotFoundError'?'이동·삭제 확인':e.name==='Error'?e.message:'접근 권한을 확인하세요.'
-      r.checked=true;r.skip=e.name==='Error'&&!!r.at
+      r.problemCode=Object.hasOwn(reasons,e.code)?e.code:e.name==='NotFoundError'?'missing':
+        ['SecurityError','NotAllowedError'].includes(e.name)?'permission':'read'
+      r.error=e.name==='Error'?e.message:reasons[r.problemCode][1]
+      r.checked=true;r.skip=['large','binary','password','format','html'].includes(r.problemCode)&&!!r.at
     }
     return true
   }
-  async function process(list,gen){
+  async function process(list,gen,retry=false){
     let next=0,done=0,bad=0
     const jobs=async()=>{
       const client=workerPool()
@@ -112,12 +147,12 @@ const ExcelLinks=(()=>{
       try{
         while(next<list.length&&gen===generation){
           const r=list[next++]
-          const dirty=await examine(r,client)
+          const dirty=await examine(r,client,retry)
           if(gen!==generation)return
           if(dirty)changed.push(r)
           if(r.error)bad++
           if(++done%32===0||done===list.length){
-            progress(`${list.length.toLocaleString()}개 연결 · ${done.toLocaleString()}개 확인 · 점검 필요 ${bad}개`)
+            progress(`${list.length.toLocaleString()}개 ${retry?'재검사':'연결'} · ${done.toLocaleString()}개 확인 · 읽기 제한 ${bad}개`)
             if(dirty)indicate()
           }
           if(changed.length>=32){await update(changed);changed=[]}
@@ -128,11 +163,20 @@ const ExcelLinks=(()=>{
     try{
       await Promise.all([jobs(),jobs()])
       if(gen!==generation)return
-      progress(`${list.length.toLocaleString()}개 연결 · 사용 가능 ${(list.length-bad).toLocaleString()}개 · 확인 필요 ${bad}개`)
+      const total=retry?[...paths.values()].filter(alive).length:list.length
+      progress(`${total.toLocaleString()}개 연결 · 사용 가능 ${(total-bad).toLocaleString()}개 · 열기 제한 ${bad.toLocaleString()}개`)
     }catch{if(gen===generation)progress('일부 분류 정보를 저장하지 못했습니다. 브라우저 저장 공간과 권한을 확인하세요.')}
     finally{
       if(gen===generation){indexing=false;last=Date.now();refresh()}
     }
+  }
+  async function retryErrors(){
+    if(indexing)return alert('현재 파일을 확인하고 있습니다. 분류가 끝나면 다시 검사할 수 있습니다.')
+    const list=[...paths.values()].filter(issue)
+    if(!list.length)return
+    indexing=true
+    progress('읽기 제한 파일 '+list.length.toLocaleString()+'개 다시 확인 중…')
+    await process(list,++generation,true)
   }
   async function indexFolder(root,files,{partial=false}={}){
     await initial
@@ -252,6 +296,15 @@ const ExcelLinks=(()=>{
   function details(id){
     const r=rows.get(id)
     if(!r)return
+    const reason=issue(r)
+    if(reason){
+      show('엑셀 파일 정보',`<div class="lk-details"><h3>${esc(r.name)}</h3><small>${esc(r.path)}</small>
+        <p class="xl-warn"><strong>${esc(reason.label)}</strong></p>
+        <p>${esc(reason.help)}</p><small>이 파일은 자동 작성 및 입금 대조에서 제외됩니다. 원본은 그대로 유지됩니다.</small>
+        <div class="bar"><button class="xl-outline" id="lk-issues-back">같은 원인 목록 보기</button></div></div>`)
+      $('lk-issues-back').onclick=()=>{$('modal').close();ExcelFolder.browse(reason.code)}
+      return
+    }
     const options=(vals,x)=>vals.map(([k,label])=>`<option value="${esc(k)}" ${String(k)===String(x)?'selected':''}>${esc(label)}</option>`).join('')
     show('연결한 엑셀 파일',`<div class="lk-details"><h3>${esc(r.name)}</h3><small>${esc(r.path)}</small>
       <p class="${r.error?'late':'accent'}">${esc(r.error||'작성 화면의 입력 내용이 이 파일에 자동 저장됩니다. 최초 원본과 직전 사본은 이 브라우저에서 보관합니다.')}</p>
@@ -367,5 +420,5 @@ const ExcelLinks=(()=>{
     window.addEventListener('focus',sync)
     document.addEventListener('visibilitychange',sync)
   }
-  return {rows,docs,sources,indexFolder,unlinkFolder,importFiles,pick,describe,connectedPath,read,write,openPath,launch,details,detach,panel,search,dayPanel,clear,start,refresh,pin,workerPool,get notice(){return notice}}
+  return {rows,docs,sources,indexFolder,unlinkFolder,importFiles,pick,describe,problem,problems,retryErrors,connectedPath,read,write,openPath,launch,details,detach,panel,search,dayPanel,clear,start,refresh,pin,workerPool,get notice(){return notice}}
 })()

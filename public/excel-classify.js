@@ -81,7 +81,8 @@
   }
   function readMonth(s) {
     const match = /(?:^|\D)((?:19|20|21)\d\d|\d\d)[년._/-](1[0-2]|0?[1-9])(?!\d)/.exec(s) ||
-      /(?:^|\D)((?:19|20|21)\d\d)(0[1-9]|1[0-2])(?:[0-3]\d)?(?!\d)/.exec(s)
+      /(?:^|\D)((?:19|20|21)\d\d)(0[1-9]|1[0-2])(?:[0-3]\d)?(?!\d)/.exec(s) ||
+      /(?:^|\D)(\d\d)(0[1-9]|1[0-2])월/.exec(s)
     return match && monthString(match[1],match[2])
   }
   function invalidDay(s) {

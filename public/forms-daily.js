@@ -214,7 +214,7 @@
 
   function hospitalLedger(h,data) {
     const {s,day,out,field,fields,num,sources,copy}=h
-    const sums=totals(s,'G').filter(x=>x.first>=20)
+    const sums=totals(s,'G').filter(x=>x.first>=18)
     const [income,moving,pay,transfer]=sums
     if(!income||!pay||!rowOf(s,'A',/지출내역/)){
       out.issues.push('수입·지출 합계 범위를 찾지 못했습니다. 금액을 제안하지 않습니다.')
@@ -222,7 +222,8 @@
     }
     const prior=[...h.found,...(sources.ledger||[]).flatMap(b=>dated(b,'D3'))]
       .filter(r=>r.date<day&&text(r.s,'E4')==='수입').sort((a,b)=>b.date.localeCompare(a.date))[0]
-    const accounts=range(5,14).filter(i=>text(s,'A'+i))
+    const subtotal=range(6,15).find(i=>/예금계|^총계/.test(text(s,'A'+i))&&s['E'+i]?.f)||15
+    const accounts=range(5,subtotal-1).filter(i=>text(s,'A'+i))
     const accountTag=i=>text(s,'A'+i).split('(')[0]
     const receiptRows=range(income.first,income.last)
     const assigned=new Map(),suggestions=new Map()
@@ -267,8 +268,8 @@
       return [label(s,'A'+i),field('D'+i,'number',opening.get(i),'직전 장부 같은 계정 이월'),
         field('E'+i,'number',suggestions.get(i),'기준일 입금 합계'),field('F'+i,'number'),num('D'+i)+num('E'+i)-num('F'+i)]
     })
-    for(const i of [15,16]){
-      const rows=accounts.filter(n=>n>=6||i===16)
+    for(const i of [subtotal,subtotal+1]){
+      const rows=accounts.filter(n=>n>=6||i===subtotal+1)
       if(rows.every(r=>opening.has(r))&&!s['D'+i]?.f)funds.push([label(s,'A'+i),field('D'+i,'number',sum(rows,r=>opening.get(r)),'잔액 이월 합계'),'자동 합계','자동 합계',sum(rows,r=>num('D'+r)+num('E'+r)-num('F'+r))])
     }
     fields('계정별 자금 현황',['계정','전일잔액','수입','지출','금일잔액'],funds,'계좌별 수입은 거래 구분을 확인하고 지출과 이체는 실제 계좌에 배분하세요.')

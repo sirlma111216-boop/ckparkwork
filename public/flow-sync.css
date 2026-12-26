@@ -1,0 +1,11 @@
+#flow-panel{border:1px solid #c1ded9;background:#f2faf8;padding:10px 14px;border-radius:12px;margin:8px 0;overflow-wrap:anywhere}
+.flow-head,#flow-state{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap;font-size:14px}
+#flow-state{flex:1 1 350px}
+#flow-state span{padding:4px 8px;background:white;border-radius:5px}
+#flow-panel summary{cursor:pointer;color:#415974;font-size:13px;padding:6px 0 2px}
+#flow-panel small,#flow-panel p{display:block;margin:5px 0;font-size:13px}
+.flow-selects{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:8px 0}
+.flow-selects label{min-width:0;font-size:13px;font-weight:650}
+.flow-selects select{display:block;width:100%;min-width:0;margin-top:4px;font-size:14px;text-overflow:ellipsis}
+#flow-foot{font-size:13px}
+@media(max-width:760px){.flow-selects{grid-template-columns:minmax(0,1fr)}.flow-head{justify-content:space-between}#flow-state{order:3;font-size:13px;gap:4px}#flow-state span{width:100%}#flow-state span b{float:right}#flow-panel{padding:8px 10px}}
