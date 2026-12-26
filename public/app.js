@@ -1,9 +1,7 @@
 const $=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;').replaceAll('>','&gt;')
 const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'})
 let selected=today,view=0,group=-1,items=[],pool=[],mode=-1
-const pages=['오늘 실행','주간','월간','결재 관리','반복 업무']
-db.start=today;Object.assign(db,JSON.parse(localStorage.getItem('haru1')||'{}'))
-if(!localStorage.getItem('haru1'))localStorage.setItem('haru1',JSON.stringify(db));function save(){localStorage.setItem('haru1',JSON.stringify(db));$('modal').close();render()}
+const pages=['오늘 실행','주간','월간','결재 관리','반복 업무','업무 대장']
 function go(d){selected=d;mode=-1;render()}
 function page(i){view=i;go(i===0?today:selected)}
 function move(n){go(view>=2?month(selected,n):add(selected,view?7*n:n))}
@@ -16,7 +14,7 @@ function active(d){return items.filter(t=>!t.done&&t.days[0]<=d&&t.d>=d)}
 function queue(d){return items.filter(t=>!t.done&&t.next<=d&&(t.type!=='매일'||t.d===d)&&t.d>=add(d,-31)&&(!t.n||t.d>=db.start||d<db.start||t.p))}
 function row(t){
  const i=pool.indexOf(t),late=!t.done&&t.next<today
- return `<div class="row ${t.done?'done':''}">${btn(t.done?'✓':t.p?'−':'','advance('+i+')','check')}<button class="detail" onclick="edit(${i})"><small>${color(t.g)}${esc(groups[t.g])} · ${t.type} · 처리 ${md(t.d)}${t.raw!==t.d?' (원래 '+md(t.raw)+')':''}</small><strong>${esc(t.title)}</strong>${t.a?'<progress max="5" value="'+t.p+'"></progress>':''}${t.note?'<small>'+esc(t.note)+'</small>':''}<small class="${late?'late':'accent'}">${t.done?'완료':(late?'지연 · ':'')+md(t.next)+' '+t.steps[t.p]+(t.a?' · '+t.p+'/5':'')}</small></button>${btn('›','edit('+i+')')}</div>`
+ return `<div class="row ${t.done?'done':''}">${btn(t.done?'✓':t.p?'−':'','advance('+i+')','check')}<button class="detail" onclick="edit(${i})"><small>${color(t.g)}${esc(groups[t.g])} · ${esc(t.type)} · 처리 ${md(t.d)}${t.raw!==t.d?' (원래 '+md(t.raw)+')':''}</small><strong>${esc(t.title)}</strong>${t.a?'<progress max="5" value="'+t.p+'"></progress>':''}${t.note?'<small>'+esc(t.note)+'</small>':''}<small class="${late?'late':'accent'}">${t.done?'완료':(late?'지연 · ':'')+md(t.next)+' '+t.steps[t.p]+(t.a?' · '+t.p+'/5':'')}</small></button>${btn('›','edit('+i+')')}</div>`
 }
 function advance(i){let t=pool[i];if(t.a)return edit(i);db.progress[t.key]=+!t.done;save()}
 const empty='<p>해당 업무가 없습니다.</p>'
@@ -56,8 +54,9 @@ function render(){
  }else if(view===3){
  const list=items.filter(t=>t.a&&t.d>=m&&t.days[0]<end)
  ;['과장 결재','이사장 결재','엑셀 작성','최종 확인','처리 · 증빙','완료'].forEach((name,i)=>html+=block(name,list.filter(t=>t.p===[1,2,0,3,4,5][i])))
- }else html='<h3>반복 업무 관리</h3><p>여기서 수정하면 모든 회차에 적용됩니다. 개별 수정한 회차는 유지됩니다.</p>'+rules().map((t,i)=>matches(t)?btn(color(t.g)+(t.daily?'매일':'매월 '+(t.n===31?'말일':t.n+'일'))+'　'+esc(t.title)+'　›','edit(-1,'+i+')','rule'):'').join('')
- $('board').innerHTML=(!db.tasks.length?'<h2>업무를 등록해 시작하세요</h2><p>처음이라면 초기자료 파일을 불러오거나 직접 업무를 추가하세요.</p>'+btn('초기자료 불러오기',"settings();$('restore').click()",'primary')+btn('＋ 업무 추가','edit()'):'')+html
+ }else if(view===5)html=registerView()
+ else html='<h3>반복 업무 관리</h3><p>여기서 수정하면 모든 회차에 적용됩니다. 개별 수정한 회차는 유지됩니다.</p>'+rules().map((t,i)=>matches(t)?btn(color(t.g)+(t.daily?'매일':(t.yearMonth?'매년 '+t.yearMonth+'월 ':'매월 ')+(t.n===31?'말일':t.n+'일'))+'　'+esc(t.title)+'　›','edit(-1,'+i+')','rule'):'').join('')
+ $('board').innerHTML=html
  const yearTasks=db.annual[m]??annual[+m.slice(5,7)-1].split(/ · | \/ /).filter(Boolean)
  const annualBox='<h3>이달의 연간 업무</h3>'+yearTasks.map((v,i)=>'<div class="bar">'+btn(db.progress[m+i]?'✓':'',"toggleYear("+i+")",'check')+btn(esc(v),'annualEdit('+i+')',db.progress[m+i]?'strike':'')+'</div>').join('')+btn('＋ 항목 추가','annualEdit(-1)','accent')
  $('side').innerHTML=(view===2||view===1?block(dayName(d)+' 처리',due(d))+block('준비 중',active(d).filter(t=>t.d>d)):'')+'<h3>앞으로 7일</h3><p>미완료 단계별 예정 건수</p>'+forecast(add(d,1),7)+annualBox

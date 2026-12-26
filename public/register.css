@@ -1,0 +1,71 @@
+.register {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.reg-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e0e6ee;
+}
+.reg-tabs button { padding-inline: 4px }
+.reg-tools { margin: 16px 0 }
+.reg-tools input { flex: 1; min-width: 120px }
+.reg-box {
+  margin-top: 14px;
+  border: 1px solid #dce4ec;
+  padding: 8px 15px 14px;
+  border-radius: 12px;
+}
+.reg-timeline {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 12px;
+}
+.reg-timeline button {
+  background: #f4f6fa;
+  padding: 8px 5px;
+  font-size: 13px;
+  word-break: keep-all;
+}
+.reg-timeline small { font-size: 12px; margin-bottom: 4px }
+.reg-timeline .reg-next { color: #07594f; background: #e5f7f1; box-shadow: inset 0 0 0 1px #16887c }
+.reg-timeline .reg-next small, .reg-done small { color: #0d6e63 }
+.reg-timeline .reg-done { background: #edf7f3; color: #52627b }
+.reg-timeline button:disabled { color: #586b83; cursor: default }
+.reg-timeline button:not(:disabled):hover { box-shadow: inset 0 0 0 2px #16887c }
+.reg-links { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 12px }
+.reg-links button { font-size: 13px; padding: 4px 7px; background: #f3f6fb }
+.reg-links button:hover { color: #0b5f54; background: #e5f7f1 }
+.reg-line { border-bottom: 1px solid #edf0f5; padding: 5px 0 }
+.reg-line .grow { text-align: left; white-space: pre-wrap; min-width: 0 }
+.reg-line .check[aria-pressed="true"] { color: white; background: #0c786b }
+.reg-year { margin-top: 12px; padding: 5px 12px 8px }
+.reg-year.reg-here { border-radius: 10px; background: #f1faf7 }
+.reg-year .bar:first-child { border-bottom: 1px solid #dce4ec }
+.reg-year .reg-line:last-child { border-bottom: none }
+.reg-task {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr) minmax(6em, 30%);
+  width: 100%;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  border-bottom: 1px solid #edf0f5;
+  padding: 12px 4px;
+}
+.reg-task span:last-child { text-align: right; font-size: 13px }
+@container (max-width: 750px) {
+  .reg-timeline { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+}
+@container (max-width: 450px) {
+  .reg-tabs button { font-size: 12px; padding-inline: 1px }
+  .reg-box { padding-inline: 9px }
+  .reg-timeline { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .reg-task { grid-template-columns: 5.3em minmax(0, 1fr); gap: 2px }
+  .reg-task span:last-child { grid-column: 2; text-align: left; font-size: 12px }
+}
+@media (max-width: 620px) {
+  header nav:has(button:nth-child(6)) { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px }
+}

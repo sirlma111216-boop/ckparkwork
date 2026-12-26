@@ -1,7 +1,13 @@
-<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>하루결 · 업무 관리</title><link rel="stylesheet" href="style.css">
-<header><div class="bar"><strong><b>✓</b> 하루결</strong><nav id="nav"></nav><span class="grow"></span><button onclick="settings()">설정 · 백업</button><button class="primary" onclick="edit()">＋ 업무 추가</button></div></header>
-<main><div class="bar"><h1 id="heading"></h1><button onclick="move(-1)">‹</button><button onclick="move(1)">›</button><button onclick="go(today)">오늘</button><span class="grow"></span><input type="date" id="jump" onchange="if(value)go(value)"></div>
-<div id="filters" class="bar"></div><section id="metrics"></section><div id="workspace"><article id="board"></article><aside id="side"></aside></div><footer>이 브라우저에만 저장됩니다. 정기적으로 백업하세요. · 2028년부터 공휴일은 예상일 · 설정에서 보정 가능 · 실제 출금일과 신고 기한은 별도 확인</footer></main>
-<dialog id="modal"></dialog><script src="data.js"></script><script src="model.js"></script><script src="future.js"></script><script src="app.js"></script><script src="editor.js"></script></html>
-
-
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>채경 Workspace</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="register.css">
+<header><div class="bar">
+  <div class="brand">
+    <b aria-hidden="true">✓</b>
+    <div><strong>채경 Workspace</strong><small id="syncStatus" role="status">연결 중</small></div>
+  </div>
+  <nav id="nav" aria-label="업무 보기"></nav><span class="grow"></span>
+  <button onclick="settings()">설정 · 백업</button><button class="primary" onclick="edit()">＋ 업무 추가</button>
+</div></header>
+<section id="gate"><h2>채경 Workspace</h2><p id="gateText">업무를 불러오고 있습니다.</p><button class="primary" onclick="location.reload()">다시 연결</button></section>
+ <div hidden id="notice" role="alert"></div><main hidden><div class="bar"><h1 id="heading"></h1><button onclick="move(-1)">‹</button><button onclick="move(1)">›</button><button onclick="go(today)">오늘</button><span class="grow"></span><input type="date" id="jump" onchange="if(value)go(value)"></div>
+<div id="filters" class="bar"></div><section id="metrics"></section><div id="workspace"><article id="board"></article><aside id="side"></aside></div><footer>2028년부터는 예상 공휴일을 표시합니다. 설정에서 휴무일을 조정할 수 있습니다. 실제 출금일과 신고 기한은 별도로 확인하세요.</footer></main>
+<dialog id="modal"></dialog><script src="data.js"></script><script src="model.js"></script><script src="future.js"></script><script src="app.js"></script><script src="editor.js"></script><script src="register.js"></script><script type="module" src="sync.js"></script></html>

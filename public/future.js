@@ -20,4 +20,3 @@ function estimate(y){
  holidays[next]='대체공휴일'
  }
 }
-

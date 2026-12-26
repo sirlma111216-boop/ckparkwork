@@ -9,8 +9,8 @@ function edit(i=-1,r=-1){
  show(fresh?'새 업무':rule?'반복 규칙 수정':'업무 상세',`<form id="form">
  <label>업무명<input id="title" required maxlength="180" value="${esc(t.title)}"></label>
  <div class="bar"><label>업무 구분<select id="category">${groups.map((g,j)=>'<option '+(j===t.g?'selected':'')+'>'+esc(g)+'</option>').join('')}</select></label>
- ${rule?(t.daily?'매 영업일':'<label>매월 기준일 (31 = 말일)<input id="num" type="number" min="1" max="31" required value="'+t.n+'"></label>'):'<label>기준일<input type="date" min="1901-01-01" max="9998-12-31" required id="raw" value="'+esc(t.raw)+'"></label>'}</div>
- ${fresh?'<label>반복<select id="repeat"><option>한 번만</option><option>매 영업일</option><option>매월 같은 날</option><option>매월 말일</option></select></label>':''}
+ ${rule?(t.daily?'매 영업일':'<label>'+(t.yearMonth?'매년 '+t.yearMonth+'월':'매월')+' 기준일 (31 = 말일)<input id="num" type="number" min="1" max="31" required value="'+t.n+'"></label>'):'<label>기준일<input type="date" min="1901-01-01" max="9998-12-31" required id="raw" value="'+esc(t.raw)+'"></label>'}</div>
+ ${fresh?'<label>반복<select id="repeat"><option>한 번만</option><option>매 영업일</option><option>매월 같은 날</option><option>매월 말일</option><option>매년 같은 날</option></select></label>':''}
  <label><input type="checkbox" id="approval" ${t.a?'checked':''}> 자금·인사 결재 필요 (5영업일 전 시작)</label>
  <p>주말과 휴무일은 직전 영업일로 조정됩니다.</p>
  <div id="steps"></div>
@@ -43,6 +43,7 @@ function edit(i=-1,r=-1){
  const rep=$('repeat').selectedIndex,id=crypto.randomUUID()
  data.id=id
  if(rep===1)data.daily=true
+ if(rep===4)data.yearMonth=+data.raw.slice(5,7)
  if(rep>=2)data.n=rep===3?31:+data.raw.slice(8)
  db.tasks.push(data)
  db.progress[rep===1?data.raw+':'+id:rep?month(data.raw)+':'+id:id]=p
@@ -54,13 +55,16 @@ function edit(i=-1,r=-1){
 }
 function settings(){
  const y=selected.slice(0,4)
- show('설정 · 백업',`<p>이 브라우저에만 저장됩니다. 백업 파일은 안전하게 보관하세요.</p>
+ show('설정 · 백업',`<p>Cloudflare D1에 저장합니다. 다른 기기의 변경은 화면을 다시 열거나 15초마다 반영됩니다.</p>
  ${btn('백업 내려받기','backup()','primary')} ${btn('복원',"$('restore').click()")}<input hidden type="file" accept=".json" id="restore">
+ <p>개인 전용 링크로 열었던 기기에서만 업무를 볼 수 있습니다. 공용 기기에서는 사용 후 연결을 해제하세요.</p>
+ ${btn('이 기기 연결 해제','disconnect()','late')} ${btn('이전 브라우저 기록 내려받기','localBackup()')}
  <label>미처리 집계 시작일 (월 반복 업무)<input type="date" value="${esc(db.start)}" onchange="if(value){db.start=value;save()}"></label><h3>업무 구분 이름</h3>${groups.map((g,i)=>btn(esc(g),'renameGroup('+i+')')).join('')}<h3>휴무일 관리</h3><p>주말은 항상 제외합니다. 날짜를 선택해 휴무일을 추가하거나 취소하세요.</p><div class="bar"><input type="date" id="holiday" value="${selected}">${btn('휴무 전환','toggleOff()')}</div><p>${y}년 · 2028년부터 예상 공휴일입니다.</p>${[...new Set([...Object.keys(holidays),...db.off])].sort().filter(d=>d.startsWith(y)).map(d=>'<p>'+esc(d)+'　'+esc(holidays[d]||'추가 휴무')+(db.work.includes(d)?' (해제)':'')+'</p>').join('')}`)
  $('restore').onchange=async e=>{
  try{const obj=JSON.parse(await e.target.files[0].text())
- if(!Array.isArray(obj.tasks)||!Array.isArray(obj.off)||!obj.edits||!obj.progress||!obj.rules||!obj.annual||!Array.isArray(obj.work))throw Error()
- if(confirm('현재 기록을 백업 내용으로 교체할까요?')){const old=db;try{db={start:today,...obj};render();save()}catch(err){db=old;render();throw err}}
+ const restored={start:today,groups:db.groups,templates:db.templates,payments:db.payments,guides:db.guides,...obj}
+ if(!validBackup(restored))throw Error()
+ if(confirm('모든 기기의 기록을 백업 내용으로 교체할까요? 기존 자료를 먼저 백업해 주세요.')){const old=db;try{db=restored;render();save()}catch(err){db=old;render();throw err}}
  }catch{alert('백업 파일을 확인하세요.')}}
 }
 function toggleOff(){
@@ -70,9 +74,8 @@ function toggleOff(){
  if(list.includes(d))list.splice(list.indexOf(d),1);else list.push(d)
  selected=d;save();settings()
 }
-function backup(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='하루결-'+today+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
-render()
+function backup(){downloadData(db,'채경-Workspace')}
+function downloadData(obj,name){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(obj)],{type:'application/json'}));a.download=name+'-'+today+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 
 
 function renameGroup(i){const v=prompt('구분 이름',groups[i]);if(v?.trim()){groups[i]=v.trim();db.groups=groups;save();settings()}}
-

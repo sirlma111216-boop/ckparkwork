@@ -18,9 +18,9 @@ function schedule(center){
  }
  for(let j=-2;j<=2;j++){
  const m=month(center,j),end=add(month(m,1),-1)
- for(const f of rules().filter(x=>x.n&&(!x.raw||x.raw<=end))){
+ for(const f of rules().filter(x=>x.n&&(!x.yearMonth||x.yearMonth===+m.slice(5,7))&&(!x.raw||x.raw<=end))){
  const raw=add(m,Math.min(f.n,+end.slice(8))-1)
- put({...f,raw,key:m+':'+f.id,type:'매월'})
+ put({...f,raw,key:m+':'+f.id,type:f.yearMonth?'매년':'매월'})
  }
  for(let d=m;d<=end;d=add(d,1))if(!off(d))rules().filter(x=>x.daily&&(!x.raw||x.raw<=d)).forEach(f=>put({...f,raw:d,key:d+':'+f.id,type:'매일'}))
  }
@@ -28,4 +28,3 @@ function schedule(center){
  for(const [key,t] of Object.entries(db.edits))if(t.raw&&!t.deleted&&!out.some(x=>x.key===key)&&!db.tasks.some(x=>x.id===key))put({...t,key,type:'수정'})
  return out.sort((a,b)=>a.next.localeCompare(b.next))
 }
-

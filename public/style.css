@@ -2,3 +2,34 @@
 @media(max-width:1000px){#workspace{grid-template-columns:1fr}nav{order:5;width:100%;justify-content:space-around}header>.bar{padding-block:10px}header strong{margin:0}}
 @media(max-width:620px){body{font-size:13px}button{padding:7px}nav{gap:0}nav button{padding:7px 4px}h1{font-size:19px;margin:14px 0}#jump{max-width:125px}#metrics{grid-template-columns:1fr 1fr;gap:7px;margin:12px 0}#metrics button{padding:10px}#metrics b{float:right;font-size:17px}article,aside{padding:12px}.cell{min-height:90px;padding:2px}.cell small,.prep,.tag{font-size:10px;padding:1px}.grid>b{padding:4px}#workspace{gap:10px}.bar{gap:4px}.row{gap:3px}}
 .overview{background:#eaf6f3;border-radius:12px;padding:16px;color:#14584e}.overview progress{max-width:none;height:10px}.overview button{text-align:left;padding:4px 0;font-size:14px}
+.brand{display:flex;align-items:center;gap:10px;line-height:1.3}
+.brand b{display:grid;place-items:center;width:38px;height:38px;font-size:20px;padding:0}
+.brand strong{display:block;white-space:nowrap;letter-spacing:-.045em}
+#syncStatus{font-size:12px;margin-top:2px;color:#52627b;overflow-wrap:anywhere}
+#syncStatus[data-state="ok"]{color:#087266}
+#syncStatus[data-state="error"]{color:#b3373a}
+@media(max-width:1100px){
+  header>.bar{padding-block:10px}
+  .brand strong{margin:0}
+  header nav{order:5;width:100%;justify-content:space-around}
+}
+@media(max-width:620px){
+  .brand{gap:7px;max-width:51%}
+  .brand b{width:30px;height:30px;font-size:17px}
+  .brand strong{font-size:16px}
+  header>.bar>button{padding:9px 7px;white-space:nowrap}
+  header nav{flex-wrap:nowrap;justify-content:space-between}
+  header nav button{white-space:nowrap}
+}
+@media(max-width:369px){
+  .brand b{display:none}
+  header nav button{font-size:12px;padding-inline:2px}
+  header>.bar>button{padding-inline:4px}
+}
+body:not(.ready) header button,body:not(.ready) nav,[hidden]{display:none!important}
+#gate{max-width:490px;background:white;margin:12vh auto;padding:32px;border-radius:18px;text-align:center;box-shadow:0 8px 25px #2134500b}
+#gate p{font-size:16px;word-break:keep-all}
+#notice{position:sticky;z-index:3;top:0;background:#fff1d5;color:#785514;text-align:center;padding:10px}
+#notice button{background:#fff;margin:4px}
+@media(max-width:1240px){header nav{order:5;width:100%;justify-content:space-around}header>.bar{padding-block:10px}}
+@media(max-width:600px){#gate{margin:10vh 14px}}
