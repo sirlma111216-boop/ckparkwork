@@ -86,6 +86,7 @@ const ExcelLinks=(()=>{
     }
   }
   function refresh(){
+    ManualSync.discover()
     if($('writer')?.open||$('modal')?.open||ExcelInbox.busy||!document.body.classList.contains('ready'))return
     if(view===6&&$('xl-live')&&!$('lk-query')?.value&&document.activeElement!==$('lk-query')){
       $('xl-live').outerHTML=panel()

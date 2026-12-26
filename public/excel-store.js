@@ -59,7 +59,7 @@ const SheetStore=(()=>{
   }
   function run(input) {
     return new Promise((resolve,reject)=>{
-      const worker=new Worker('excel-worker.js')
+      const worker=new Worker(input.action==='manual'?'manual-worker.js':'excel-worker.js')
       const timer=setTimeout(()=>finish(null,'분석 시간이 초과되었습니다. 파일을 나눠서 등록하세요.'),90000)
       function finish(data,error){
         clearTimeout(timer)

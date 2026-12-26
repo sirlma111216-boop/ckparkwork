@@ -20,7 +20,7 @@ function join(arr){
 // Some payroll exporters leave absolute INDEX.rgibRw pointers beyond EOF.
 // Rebuild those pointers only if the worksheet's actual DBCELL records and
 // their relative ROW/cell pointers independently describe the same row blocks.
-function repairIndexes(records,sheets,byOffset){
+function repairIndexes(records,sheets,byOffset,allowRepair=true){
   const stack=[]
   const cellTypes=new Set([0x201,0x203,0x204,0x205,0x27e,0xbd,0xbe,0xfd,0x06])
   for(const rec of records){
@@ -42,6 +42,7 @@ function repairIndexes(records,sheets,byOffset){
     // The field at 16 is ibXF, not part of the DBCELL pointer array.
     check(index.b.length===20+4*blocks.length)
     if(blocks.every((block,i)=>get32(index.b,20+4*i)===block.pos))continue
+    check(allowRepair)
     const min=get32(index.b,8),max=get32(index.b,12)
     let lastRow=min-1,lower=index.pos+index.b.length
     for(const block of blocks){
@@ -66,6 +67,36 @@ function repairIndexes(records,sheets,byOffset){
     // Keep original coordinates here. move() below rebases them after edits.
     blocks.forEach((block,i)=>set32(index.b,20+4*i,block.pos))
   }
+}
+// When both box symbols exist, the only change needed in a BIFF8 workbook
+// is the four-byte LABELSST index. Keep the OLE directory, timestamps, print
+// names and unused sectors intact as well. Never assume FAT sectors are
+// contiguous. Only use this path for a regular stream with an in-header DIFAT.
+function patchBoxes(data,stream,src,patches){
+  const shift=get16(data,30),fatCount=get32(data,44)
+  check((shift===9||shift===12)&&fatCount>0&&fatCount<=109)
+  const size=1<<shift,sector=i=>(i+1)*size
+  const used=new Set(),positions=[]
+  let id=stream.start
+  for(let at=0;at<src.length;at+=size){
+    const start=sector(id),fat=Math.floor(id/(size/4))
+    check(start+size<=data.length&&fat<fatCount&&!used.has(id))
+    used.add(id)
+    positions.push(start)
+    const stop=Math.min(size,src.length-at)
+    for(let i=0;i<stop;i++)check(data[start+i]===src[at+i])
+    const table=sector(get32(data,76+fat*4))
+    check(table+size<=data.length)
+    id=get32(data,table+(id*4)%size)
+  }
+  check(id===0xfffffffe)
+  for(const [offset,index] of patches){
+    for(let i=0;i<4;i++){
+      const p=offset+i
+      data[positions[Math.floor(p/size)]+p%size]=(index>>>(8*i))&255
+    }
+  }
+  return data
 }
 async function writeLegacy(file,edits,copyTo){
   if(copyTo)throw Error('copy')
@@ -95,12 +126,29 @@ async function writeLegacy(file,edits,copyTo){
     records.push({t,b,pos})
     pos+=b.length
   }
-  repairIndexes(records,sheets,byOffset)
+  if(!edits.length)return verifiedLegacy(data,edits)
+  const isBox=v=>v==='□'||v==='☑'
+  const boxes=edits.every(e=>isBox(e.raw))
+  const boxIds=new Map(),sources=new Set(),patches=[]
+  if(boxes){
+    check(sst)
+    const list=XLSX.read(data,{type:'array',cellText:false,cellFormula:false,cellHTML:false,sheetRows:1}).Strings
+    check(list.length===get32(sst,8))
+    list.forEach(({t,r},i)=>{
+      if(isBox(t)&&r===t){
+        sources.add(i)
+        boxIds.set(t,i)
+      }
+    })
+  }
+  repairIndexes(records,sheets,byOffset,!boxes)
   const changes=new Map()
   for(const e of edits){
     const p=XLSX.utils.decode_cell(e.addr)
     check(p.c<256&&p.r<65536)
-    changes.set(e.sheet+'!'+e.addr,e)
+    const key=e.sheet+'!'+e.addr
+    check(!boxes||!changes.has(key))
+    changes.set(key,e)
   }
   let sheet='',protectedSheet=false
   const strings=[]
@@ -113,11 +161,16 @@ async function writeLegacy(file,edits,copyTo){
     }else{
       check(sst&&typeof raw==='string'&&raw.length<=4000)
       b=bytes(10,0xfd)
-      set32(b,10,get32(sst,8)+strings.length)
-      const part=bytes(3+raw.length*2,0x3c)
-      set16(part,4,raw.length);part[6]=1
-      for(let j=0;j<raw.length;j++)set16(part,7+2*j,raw.charCodeAt(j))
-      strings.push(part)
+      if(boxes&&boxIds.has(raw))set32(b,10,boxIds.get(raw))
+      else{
+        const index=get32(sst,8)+strings.length
+        set32(b,10,index)
+        if(boxes)boxIds.set(raw,index)
+        const part=bytes(3+raw.length*2,0x3c)
+        set16(part,4,raw.length);part[6]=1
+        for(let j=0;j<raw.length;j++)set16(part,7+2*j,raw.charCodeAt(j))
+        strings.push(part)
+      }
     }
     set16(b,4,r);set16(b,6,c);set16(b,8,xf)
     return b
@@ -130,7 +183,7 @@ async function writeLegacy(file,edits,copyTo){
     if(t===0x0a)sheet=''
     if(!sheet)continue
     if(t===0x12&&get16(b,4))protectedSheet=true
-    if(t===0x5f)set16(b,4,1)
+    if(t===0x5f&&!boxes)set16(b,4,1)
     if(!editable.has(t))continue
     const row=get16(b,4),col=get16(b,6),multi=t===0xbe||t===0xbd
     const last=multi?get16(b,b.length-2):col
@@ -145,7 +198,9 @@ async function writeLegacy(file,edits,copyTo){
       const at=8+(c-col)*(t===0xbd?6:2),xf=get16(b,at)
       const edit=changes.get(key(c))
       if(edit){
+        if(boxes)check(t===0xfd&&b.length===14&&sources.has(get32(b,10)))
         const next=valueRecord(row,c,xf,edit.raw)
+        if(boxes)patches.push([pos+10,get32(next,10)])
         stringDelta+=Number(get16(next,0)===0xfd)-Number(t===0xfd)
         group.push(next)
         changes.delete(key(c))
@@ -160,6 +215,9 @@ async function writeLegacy(file,edits,copyTo){
     rec.out=join(group)
   }
   if(changes.size)throw Error('position')
+  if(boxes&&!strings.length&&stream.storage==='fat'&&!get32(data,72)){
+    return verifiedLegacy(patchBoxes(data,stream,src,patches),edits)
+  }
   if(sst){
     set32(sst,4,Math.max(get32(sst,4)+stringDelta,get32(sst,8)+strings.length))
     set32(sst,8,get32(sst,8)+strings.length)
@@ -197,7 +255,9 @@ async function writeLegacy(file,edits,copyTo){
   }
   stream.content=join(chunks)
   stream.size=stream.content.length
-  const result=XLSX.CFB.write(cfb,{type:'array',fileType:'cfb'})
+  return verifiedLegacy(XLSX.CFB.write(cfb,{type:'array',fileType:'cfb'}),edits)
+}
+function verifiedLegacy(result,edits){
   const reopened=XLSX.read(result,{type:'array',cellDates:false,cellText:false})
   for(const e of edits){
     const value=reopened.Sheets[e.sheet]?.[e.addr]?.v??''

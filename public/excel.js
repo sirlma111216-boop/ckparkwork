@@ -50,6 +50,7 @@ const ExcelDesk=(()=>{
   function viewBox(){
     return `<div class="xl-view">
       ${ExcelFolder.panel()}
+      ${ManualSync.panel()}
       ${ExcelLinks.panel()}
       ${FormStudio.panel()}
       ${ExcelLinks.rows.size?`<details class="xl-box" ${ExcelInbox.pending||ExcelInbox.busy?'open':''}><summary>추가 자료를 사본으로 등록하기</summary>${ExcelInbox.viewBox()}</details>`:ExcelInbox.viewBox()}

@@ -47,7 +47,12 @@ function display(data) {
   main.hidden = false
   lock.hidden = true
   document.body.classList.add('ready')
-  if(!display.started){display.started=true;ExcelLinks.start()}
+  if(!display.started){
+    display.started=true
+    ManualSync.start({ready:manualVersion,exchange:exchangeChecks})
+    ExcelLinks.start()
+  }
+  ManualSync.notify()
   indicate('동기화 완료','ok')
   bar.hidden = true
 }
@@ -132,6 +137,7 @@ async function flush(){
     if(!dirty){
       bar.hidden=true
       indicate('동기화 완료','ok')
+      ManualSync.notify()
     }
   } catch(e) {
     indicate('미저장','error')
@@ -148,6 +154,36 @@ window.save = function() {
   $('modal').close()
   render()
   flush()
+}
+
+// The private workbook watcher can only update existing progress keys.
+// Use the same validation, version check, queue and conflict handling as the UI.
+function manualVersion(){
+  if(dirty||saving||reading||conflict||!version||$('modal').open||$('writer').open||
+     document.hidden||window.excelBusy||!document.body.classList.contains('ready'))return 0
+  return version
+}
+async function exchangeChecks(expected,updates){
+  if(!expected||expected!==manualVersion())return 0
+  const remote=await request('GET',{'X-Version':String(expected)})
+  if(expected!==manualVersion())return 0
+  if(remote.version!==expected){display(remote);return 0}
+  if(!updates.length)return expected
+  const next=clone(db)
+  for(const {key,p,annual} of updates){
+    if(!key||!Number.isInteger(p)||p<0||p>4)throw Error('완료 단계를 확인하세요.')
+    next.progress[key]=p
+    if(annual)continue
+    // A checkbox conveys completion, not the dates of past approvals.
+    const old=next.completedOn[key]||[]
+    next.completedOn[key]=Array.from({length:p},(_,i)=>old[i]??null)
+  }
+  if(!validState(next))throw Error('완료 정보를 저장할 수 없습니다.')
+  db=next
+  dirty=true
+  render()
+  await flush()
+  return manualVersion()===expected+1?version:0
 }
 
 async function refresh(){
