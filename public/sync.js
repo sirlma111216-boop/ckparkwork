@@ -47,6 +47,7 @@ function display(data) {
   main.hidden = false
   lock.hidden = true
   document.body.classList.add('ready')
+  if(!display.started){display.started=true;ExcelLinks.start()}
   indicate('동기화 완료','ok')
   bar.hidden = true
 }

@@ -24,7 +24,7 @@ const serial=d=>Date.parse(d)/86400000+25569
 const day='2032-02-29', prior='2032-02-28'
 function preview(code,wb,{sources={},changes={},selected='',date=day}={}){
   const value=(sheet,addr)=>changes[addr]??wb.Sheets[sheet]?.[addr]?.v
-  const cell=(sheet,addr,type='text',suggest,reason)=>({sheet,addr,type,suggest,reason,value:value(sheet,addr),locked:!!wb.Sheets[sheet]?.[addr]?.f})
+  const cell=(sheet,addr,type='text',suggest,reason,copyNumber=false)=>({sheet,addr,type,suggest,reason,value:value(sheet,addr),locked:!!wb.Sheets[sheet]?.[addr]?.f&&!copyNumber})
   const edits=Object.entries(changes).map(([addr,raw])=>({addr,raw}))
   const out=context.FormDrivers[code]({code,wb,sources,sheet:selected,day:date,ym:date.slice(0,7),value,cell,edits})
   const cells=out.sections.flatMap(s=>s.rows.flat().filter(t=>t?.addr))
@@ -120,7 +120,8 @@ test('간단한 은행 원장은 세부 명세를 임의 분류하지 않고 수
   const {issues,get}=preview('ledger',wb,{sources:{bank:sources().bank}})
   assert.equal(get('E6').suggest,131)
   assert.equal(get('G20').suggest,undefined)
-  assert.equal(get('G30').locked,true)
+  assert.equal(get('G30').locked,false)
+  assert.equal(get('G30').suggest,'')
   assert.match(issues,/계좌 세부 내역/)
   assert.match(issues,/이체 입금과 출금/)
   assert.match(issues,/전일 G5/)
@@ -197,4 +198,66 @@ test('월별 계정을 바꾸면 하위 빈 계정도 변경을 따르고 이전
   assert.equal(split.get('K8').suggest,2)
   const redated=preview('ledger',wb,{changes:{C30:serial('2032-03-01')}})
   assert.equal(redated.get('O8').suggest,0)
+})
+test('같은 월일의 다음 해 일보는 직전일을 복제하고 연도가 포함된 탭으로 구분한다',()=>{
+  for(const [code,make] of [['ledger',hospital],['report',report]]){
+    const files={'01.02':make('2031-01-02'),'12.31':make('2031-12-31')}
+    const date='2032-01-02'
+    const next=preview(code,book(files),{date})
+    assert.equal(next.out.sheet,'12.31')
+    assert.equal(next.out.copyTo,'2032.01.02')
+    const existing=preview(code,book({...files,'2032.01.02':make(date)}),{date})
+    assert.equal(existing.out.copyTo,undefined)
+    assert.equal(existing.out.sheet,'2032.01.02')
+    const mismatch=preview(code,book({...files,'2032.01.02':make('2030-12-31')}),{date})
+    assert.equal(mismatch.out.sections.length,0)
+    assert.deepEqual(mismatch.apply(),{})
+  }
+})
+test('복제할 시트의 상수식 거래만 초기화하고, 원래 시트와 참조 수식은 잠긴 상태로 유지한다',()=>{
+  const source=hospital(prior,{I5:formula('120-10',110),G30:formula('30+45',75),G31:formula('G30',75),G32:50,B20:'이전이름 외래정산'})
+  const wb=book({'02.28':source})
+  const current=preview('ledger',wb,{date:prior})
+  assert.equal(current.out.clearOnCopy,undefined)
+  assert.equal(current.get('G30').locked,true)
+  const next=preview('ledger',wb)
+  assert.equal(next.get('G30').locked,false)
+  assert.equal(next.get('G31').locked,true)
+  assert.equal(next.get('B20').copyDefault,'외래정산')
+  assert.ok(next.out.clearOnCopy.includes('G30'))
+  assert.ok(next.out.clearOnCopy.includes('G32'))
+  assert.ok(!next.out.clearOnCopy.some(a=>['I5','G31','D3'].includes(a)))
+  assert.equal(next.out.formulaCache.G33,0)
+  const input=preview('ledger',wb,{changes:{G30:75,G32:15}})
+  assert.equal(input.out.formulaCache.G31,75)
+  assert.equal(input.out.formulaCache.G33,165)
+  assert.equal(source.G30.f,'30+45')
+})
+test('경리일보 및 보고서 수식 저장값은 입력을 반영하고 외부 참조와 순환·미지원 수식은 제외한다',()=>{
+  const s=hospital(day,{
+    G16:formula('G5+G6',0),G24:500,G30:45,G31:55,
+    J11:formula("'외부'!K3",0),J12:formula('J11+2',1),J13:formula('SUM(J11:J12)',1),
+    J14:formula('J15'),J15:formula('J14'),J16:formula('SOMEFUNC(1)'),J17:formula('SUM(G30:G31)',0)
+  })
+  const m=preview('ledger',book({'02.29':s}),{changes:{F5:40,E6:25,G30:60}}).out
+  assert.equal(m.formulaCache.G5,65)
+  assert.equal(m.formulaCache.G6,215)
+  assert.equal(m.formulaCache.G16,280)
+  assert.equal(m.formulaCache.G25,500)
+  assert.equal(m.formulaCache.G33,115)
+  assert.equal(m.formulaCache.J17,115)
+  for(let r=11;r<=16;r++)assert.equal(m.formulaCache['J'+r],undefined)
+  const r=preview('report',book({'02.29':report(day)}),{changes:{D18:20,D19:40,D20:50,D24:20,E31:120,E32:-20}}).out
+  assert.equal(r.formulaCache.D21,110)
+  assert.equal(r.formulaCache.D27,20)
+  assert.equal(r.formulaCache.E34,100)
+})
+test('월별 장부의 병합 열 합산 및 입력 후 날짜 제안을 다시 계산한다',()=>{
+  const wb=book({'2032.01':annual({S23:formula('SUM(S20:V22)'),S7:formula('G7+K7-O7')})})
+  const m=preview('ledger',wb,{changes:{G7:12,K7:40,O7:3,S20:40,C20:'',S21:10,C21:serial(day)}})
+  assert.equal(m.out.copyTo,'2032.02')
+  assert.equal(m.get('C20').suggest,day)
+  assert.equal(m.get('C21').suggest,undefined)
+  assert.equal(m.out.formulaCache.S23,50)
+  assert.equal(m.out.formulaCache.S7,49)
 })

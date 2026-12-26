@@ -2,6 +2,8 @@
 // source selections and cell values never go through save() or the D1 API.
 const FormStudio=(()=>{
   const specs={
+    workbook:{title:'셀 직접 편집',hint:'선택한 시트의 입력 칸',site:2,target:Object.keys(SheetPlan.kinds),refs:[],
+      tip:'시트를 선택하고 셀 위치를 확인한 뒤 값을 입력하세요. 수식과 병합된 보조 칸은 보호됩니다.'},
     payroll:{title:'급여 검산',hint:'근태·지급·공제 확인',site:2,target:['payroll'],refs:['payroll','attendance','staff','transfer','insurance'],
       tip:'급여대장을 선택한 뒤 같은 귀속월의 근태, 입퇴사, 이체명단을 연결하세요. 급여 확정과 지급은 담당자가 별도로 확인합니다.'},
     transfer:{title:'이체명단 작성',hint:'급여대장과 실수령액 대조',site:2,target:['transfer'],refs:['payroll','staff','attendance','insurance'],
@@ -22,15 +24,16 @@ const FormStudio=(()=>{
       tip:'청구월 사용내역서를 선택하세요. 청구 원장과 이용일이 속한 달의 일일보고서를 참고 자료로 연결합니다.'}
   }
   const {kinds}=SheetPlan
-  const codeFor=kind=>Object.keys(specs).find(k=>specs[k].target.includes(kind))
+  const codeFor=kind=>Object.keys(specs).find(k=>k!=='workbook'&&specs[k].target.includes(kind))
   const options=(list,v)=>list.map(([k,s])=>`<option value="${esc(k)}"${v===k?' selected':''}>${esc(s)}</option>`).join('')
-  const inDevice=()=>Object.entries(db.excel).filter(([id])=>SheetStore.records.has(id)).map(([id,r])=>({...r,id,name:SheetStore.records.get(id).name})).sort((a,b)=>b.at-a.at)
+  const inDevice=()=>ExcelLinks.sources()
   let session
   function panel(){
-    return `<section class="xl-box fs-launch"><div class="bar"><h3 class="grow">양식 작성 · 검산</h3><small>기존 엑셀 양식으로 내려받기</small></div>
+    return `<section class="xl-box fs-launch"><div class="bar"><h3 class="grow">양식 작성 · 검산</h3><small>연결된 장부는 PC에 자동 저장</small></div>
     <div class="fs-choices">${['fees','ledger','report','care','card','payroll','transfer','pension','tax'].map(k=>`<button onclick="FormStudio.open('${k}')"><strong>${specs[k].title}</strong><small>${specs[k].hint}</small></button>`).join('')}<button class="fs-package" onclick="ClosingDesk.open()"><strong>회계법인 제출자료</strong><small>결산·부가세·원천세 묶음</small></button></div></section>`
   }
   function link(r){
+    if(ExcelLinks.rows.has(r.id))return btn('바로 작성',`ExcelLinks.launch('${r.id}',true)`,'xl-outline')
     const code=codeFor(r.k)
     return code&&SheetStore.records.has(r.id)?btn('작성',`FormStudio.open('${code}','${r.id}')`,'xl-outline'):''
   }
@@ -45,43 +48,52 @@ const FormStudio=(()=>{
     session=null
     dialog().replaceChildren()
     document.body.classList.remove('fs-writing')
+    ExcelLinks.refresh()
   }
-  function close(){
-    if(session?.busy||session?.grid?.working)return
-    if(session?.grid?.dirty&&!confirm('저장하지 않은 입력을 버리고 닫을까요? 계속 작업하려면 취소 후 임시 저장하세요.'))return
+  async function close(){
+    if(session?.busy)return
+    const s=session
+    if(s?.grid?.auto){
+      document.activeElement?.blur()
+      if(!await s.grid.auto.finish()||s!==session)return
+      if(s.grid.working)return
+    }else if(s?.grid?.working||s?.grid?.dirty&&!confirm('저장하지 않은 입력을 버리고 닫을까요? 계속 작업하려면 취소 후 임시 저장하세요.'))return
     dialog().close()
     stop()
   }
   function dateOf(ym){
     return ym===selected.slice(0,7)?selected:ym+'-01'
   }
-  function open(code,id='',plan=''){
+  function open(code,id='',plan='',direct=false,day=''){
     if(ExcelInbox.busy)return
-    const meta=db.excel[id]||(plan&&SheetPlan.split(plan))
+    const meta=ExcelLinks.rows.get(id)||db.excel[id]||(plan&&SheetPlan.split(plan))
     const spec=specs[code],docs=inDevice()
     const g=meta?meta.g:group>=0&&docs.some(r=>r.g===group&&spec.target.includes(r.k))?group:spec.site
-    session={code,spec,docs,g,day:meta?dateOf(meta.ym):selected,target:id,kind:meta?.k||spec.target[0],extras:[],selected:new Set()}
+    session={code,spec,docs,g,day:day||(meta?(meta.handle&&['ledger','report'].includes(code)?selected:dateOf(meta.ym)):selected),target:id,kind:meta?.k||spec.target[0],extras:[],selected:new Set()}
     $('modal').close()
     dialog().oncancel=e=>{e.preventDefault();close()}
     dialog().showModal()
     document.body.classList.add('fs-writing')
     setup(true)
+    if(direct&&id&&session.target===id)return start()
   }
-  const desc=r=>`${r.ym} · ${kinds[r.k]} · ${r.name}`
+  const desc=r=>`${r.linked?'PC 자동 저장 · ':''}${r.ym} · ${kinds[r.k]} · ${r.path||r.name}`
   function setup(reset=false){
     const s=session,{spec,g,day}=s,ym=day.slice(0,7)
     const docs=[...s.extras,...s.docs].filter(r=>r.g===g)
     const choices=docs.filter(r=>!r.source&&spec.target.includes(r.k)&&/\.xls[xm]?$/i.test(r.name))
-    const target=choices.find(r=>r.id===s.target)||spec.target.map(k=>choices.find(r=>r.k===k&&r.ym===ym)).find(Boolean)
+    const target=choices.find(r=>r.id===s.target)||spec.target.map(k=>choices.find(r=>r.pinned&&r.k===k&&r.ym===ym)||choices.find(r=>r.k===k&&r.ym===ym)).find(Boolean)
     s.target=target?.id||''
     s.kind=target?.k||spec.target[0]
-    const refs=docs.filter(r=>r.id!==s.target&&(r.source||spec.refs.includes(r.k)))
+    const savedRefs=ExcelLinks.rows.get(s.target)?.refs
+    const refs=docs.filter(r=>r.id!==s.target&&(r.source||spec.refs.includes(r.k))&&(!r.linked||r.ym===ym||savedRefs?.includes(r.id)||s.selected.has(r.id)||s.allRefs))
     if(reset){
       const direct=new Set(refs.filter(r=>r.source&&s.selected.has(r.id)).map(r=>r.id))
       s.selected=direct
+      if(savedRefs&&target?.ym===ym)for(const r of refs)if(savedRefs.includes(r.id)&&r.ym===ym)s.selected.add(r.id)
       const seen=new Set()
       for(const r of refs){
-        if(r.direct||r.ym!==ym||r.k===s.kind||seen.has(r.k)||r.s==='review')continue
+        if(r.direct||r.ym!==ym||r.k===s.kind||seen.has(r.k)||r.s==='review'||s.code==='workbook')continue
         if(refs.filter(a=>a.k===r.k&&a.ym===ym).length>1)continue
         seen.add(r.k);s.selected.add(r.id)
       }
@@ -94,9 +106,10 @@ const FormStudio=(()=>{
         <p class="fs-tip">${spec.tip}</p>
         <div class="fs-pair"><label>사업장<select id="fs-site">${options([2,1,3,0].map(i=>[i,groups[i]]),g)}</select></label>
         <label>${['report','ledger'].includes(s.code)?'작성일':'귀속 기준일'}<input type="date" id="fs-day" value="${day}" min="1900-01-01" max="9998-12-31"></label></div>
-        <section class="fs-part"><div class="bar"><h3 class="grow">1　작성할 원본 양식</h3><button class="xl-outline" onclick="$('fs-local').click()">PC·휴대폰에서 선택</button></div>
+        <section class="fs-part"><div class="bar"><h3 class="grow">1　작성할 원본 양식</h3><button class="xl-outline" onclick="$('fs-local').click()">사본으로 열기</button></div>
           <input hidden type="file" id="fs-local" accept=".xls,.xlsx,.xlsm">
-          <select aria-label="작성할 원본 양식" id="fs-target">${options([['','이 기기에 등록한 양식 선택'],...choices.map(r=>[r.id,desc(r)])],s.target)}</select>
+          <select aria-label="작성할 원본 양식" id="fs-target">${options([['','연결 폴더 또는 등록한 양식 선택'],...choices.map(r=>[r.id,desc(r)])],s.target)}</select>
+          <p class="accent">${target?.linked?'이 파일에 직접 자동 저장합니다. Excel에서 닫고 사용하세요.':'폴더에 연결한 파일을 선택하면 PC에 바로 저장됩니다. 사본으로 연 파일은 별도로 내려받을 수 있습니다.'}</p>
           ${target?.direct&&spec.target.length>1?`<label>양식 종류<select id="fs-kind">${options(spec.target.map(k=>[k,kinds[k]]),s.kind)}</select></label>`:''}
           <p>${target&&target.ym!==ym?'<b class="xl-warn">원본의 등록월이 다릅니다. 작성 기간과 이전 입력값을 확인하세요.</b> ':''}XLSX·XLSM과 Excel 97–2003 XLS의 기존 입력 칸을 지원합니다. 새 날짜 시트 복제에는 XLSX·XLSM 양식이 필요합니다.</p>
         </section>
@@ -104,13 +117,14 @@ const FormStudio=(()=>{
           <button class="xl-outline" onclick="$('fs-refs').click()">＋ 자료 선택</button></div>
           <input hidden type="file" id="fs-refs" multiple accept=".xls,.xlsx,.xlsm">
           <p>자동 제안에는 체크한 자료만 사용합니다. 참고할 자료가 없으면 직접 입력할 수 있습니다.</p>
+          ${!s.allRefs&&spec.refs.length&&docs.some(r=>r.linked&&r.ym!==ym&&spec.refs.includes(r.k))?'<button id="fs-all-refs" class="accent">다른 달의 연결 자료도 보기</button>':''}
           <div class="fs-ref-list">${refs.sort((a,b)=>Number(s.selected.has(b.id))-Number(s.selected.has(a.id))||Number(b.ym===ym)-Number(a.ym===ym)).map(r=>
             `<div class="fs-ref"><label><input type="checkbox" data-ref="${r.id}" ${s.selected.has(r.id)?'checked':''}>
-            <span>${esc(r.name)}<small>${r.ym} · ${kinds[r.k]}${r.s==='review'?' · 검토 필요':''}</small></span></label>
+            <span>${esc(r.path||r.name)}<small>${r.ym} · ${kinds[r.k]}${r.s==='review'?' · 검토 필요':''}</small></span></label>
             ${r.source?`<select aria-label="참고 자료 종류" data-kind="${r.id}">${options(spec.refs.map(k=>[k,kinds[k]]),r.k)}</select>`:''}</div>`).join('')||
             `<small>추천 자료　${spec.refs.map(k=>kinds[k]).join(' · ')}</small>`}</div>
         </section>
-        <p>여기서 선택한 파일은 이번 작성에만 사용하며 서버에 보내지 않습니다. 다른 기기에도 자료 상태를 표시하려면 엑셀 자료 탭에서 등록하세요.</p>
+        <p>파일과 입력값은 이 PC에서만 처리합니다.</p>
       </div>
       <div class="fs-bottom"><span class="grow" id="fs-status" role="status">${esc(s.message||'')}</span>
         <button id="fs-start" class="primary" ${target?'':'disabled'}>검산하고 작성하기　→</button></div>`
@@ -119,6 +133,7 @@ const FormStudio=(()=>{
     $('fs-target').onchange=e=>{s.target=e.target.value;setup(true)}
     if($('fs-kind'))$('fs-kind').onchange=e=>{target.k=e.target.value;setup(true)}
     $('fs-local').onchange=e=>addFiles([...e.target.files],false)
+    if($('fs-all-refs'))$('fs-all-refs').onclick=()=>{s.allRefs=true;setup()}
     $('fs-refs').onchange=e=>addFiles([...e.target.files],true)
     dialog().querySelectorAll('[data-ref]').forEach(node=>node.onchange=()=>{
       const id=node.dataset.ref
@@ -158,9 +173,9 @@ const FormStudio=(()=>{
   }
   async function local(r){
     if(r.direct)return r
-    const v=await SheetStore.get(r.id)
+    const v=await ExcelLinks.read(r.id)
     if(!v?.file)throw Error('이 브라우저에 원본이 없습니다. 파일을 다시 선택하세요.')
-    return {...r,file:v.file,hash:v.hash}
+    return {...r,file:v.file,hash:v.hash,path:v.path||r.path}
   }
   async function start(){
     const s=session
@@ -181,13 +196,18 @@ const FormStudio=(()=>{
       const token=s.targetRecord.direct?target.hash:s.targetRecord.id
       const draftId=['draft',token,s.g,s.kind,s.code,s.day].join(':')
       const saved=await SheetStore.get(draftId).catch(()=>null)
-      const draft=saved?.draft&&confirm('이 파일과 작성일에 저장된 임시 입력을 이어서 작성할까요?')?saved:null
+      let draft=saved?.draft&&confirm('이 파일과 작성일에 저장된 임시 입력을 이어서 작성할까요?')?saved:null
+      if(draft?.linked&&draft.expected!==target.hash){
+        if(!confirm('PC 파일이 바뀌었습니다. 보관된 입력을 사본 전용으로 열까요? 취소하면 최신 PC 파일을 엽니다.'))draft=null
+        else target.linked=false
+      }
       s.grid=new FormGrid(dialog(),()=>{s.grid.dispose();s.grid=null;s.message='';setup()},close)
-      await s.grid.open({file:target.file,kind:s.kind,code:s.code,g:s.g,day:s.day,refs,siteConflict:!!conflicts.length},draftId,draft,s.spec.title)
+      await s.grid.open({file:draft?.original||target.file,kind:s.kind,code:s.code,g:s.g,day:s.day,refs,siteConflict:!!conflicts.length,
+        linkId:target.linked?target.id:'',path:target.path,diskHash:target.hash,refIds:s.references.filter(r=>!r.direct).map(r=>r.id)},draftId,draft,s.spec.title)
     }catch(err){
       s.grid?.dispose();s.grid=null;s.message=err.message;setup()
     }finally{s.busy=false}
   }
   window.addEventListener('beforeunload',e=>{if(session?.grid?.dirty){e.preventDefault();e.returnValue=true}})
-  return {open,close,panel,link,links}
+  return {open,close,panel,link,links,codeFor}
 })()

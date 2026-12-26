@@ -7,7 +7,7 @@ const ExcelDesk=(()=>{
   const site=g=>`<span class="xl-site c${g}">${color(g)}${esc(groups[g])}</span>`
   const dayLink=(d,v=0)=>`$('modal').close();view=${v};group=-1;go('${d}');window.scrollTo(0,0)`
   function docRow(r){
-    const info=SheetStore.records.get(r.id)
+    const info=ExcelLinks.rows.get(r.id)||SheetStore.records.get(r.id)
     return `<div class="xl-doc">
       <div class="grow">${site(r.g)} <strong>${kinds[r.k]}</strong>
         <small>${esc(info?.name||'원본이 이 브라우저에 없습니다')} · ${r.ym}</small>
@@ -56,8 +56,10 @@ const ExcelDesk=(()=>{
     const enabled=plans.filter(a=>!a.plan.hidden)
     const periods=[...new Set(Object.keys(db.xplan).map(k=>k.slice(0,7)))].sort().reverse()
     return `<div class="xl-view">
-      ${ExcelInbox.viewBox()}
+      ${ExcelFolder.panel()}
+      ${ExcelLinks.panel()}
       ${FormStudio.panel()}
+      ${ExcelLinks.rows.size?`<details class="xl-box" ${ExcelInbox.pending||ExcelInbox.busy?'open':''}><summary>추가 자료를 사본으로 등록하기</summary>${ExcelInbox.viewBox()}</details>`:ExcelInbox.viewBox()}
       <div class="bar xl-line"><h2 class="grow">${+ym.slice(5)}월 자료 점검</h2>
         ${periods.length?`<select aria-label="등록한 달로 이동" onchange="if(this.value){group=-1;go(this.value+'-01')}"><option value="">등록한 달</option>${periods.map(v=>`<option>${v}</option>`).join('')}</select>`:''}
         <button class="xl-outline" onclick="ExcelDesk.addPlan()">＋ 확인 업무</button></div>
@@ -74,7 +76,8 @@ const ExcelDesk=(()=>{
       <details class="xl-box"><summary>대조 기준과 자료 보관 방법</summary>
       <p>입금은 은행별 11개 열, 현금은 5개 열을 대조합니다. 정산 구역이 없는 단순 표는 입금일·입금자·금액 3개 열이 양쪽에 있을 때 비교합니다. 시트 구조나 은행이 다르면 연동되지 않을 수 있습니다.</p>
       <p>자료 등록과 입금 대조에는 엑셀에 저장된 계산값을 사용합니다. 양식 작성에서는 지원하는 산식만 다시 계산하며 매크로는 실행하지 않습니다. 작성본을 Excel에서 열어 수식과 인쇄 범위를 확인하세요.</p>
-      <p>한 번에 100개까지, 각 32MB 이하입니다. 암호로 잠겨 읽을 수 없는 문서는 등록하지 않습니다. 이 브라우저의 사이트 데이터를 삭제하면 원본 사본과 대조 결과, 임시 저장한 입력이 사라집니다. 원본은 별도로 보관하세요. 다른 기기에는 자료 상태와 일정만 공유됩니다.</p>
+      <p>업무 폴더를 한 번 연결하면 하위 폴더까지 자동으로 찾습니다. 자주 쓰는 장부의 파일명을 눌러 오늘 실행에 고정하세요. 일정에도 표시하려면 파일 설정의 일정에 연결을 누르세요. 폴더 안 파일은 자동으로 공개 일정에 등록되지 않습니다.</p>
+      <p>사본 등록은 한 번에 100개까지 가능합니다. 폴더 연결에는 개수 제한이 없습니다. 편집은 각 32MB 이하의 XLS·XLSX·XLSM을 지원합니다. 암호로 잠긴 문서는 열지 않습니다. 브라우저의 사이트 데이터를 지우면 연결 정보·백업·임시 입력이 사라집니다. PC의 업무 파일은 유지됩니다.</p>
       <p>결재 단계는 사람이 직접 확인합니다. 파일을 등록해도 결재나 지급이 자동 완료되지 않습니다.</p></details>
     </div>`
   }
@@ -171,7 +174,7 @@ const ExcelDesk=(()=>{
     let pageNo=0,filter='우선 확인',q=''
     function draw(){
       const r=reports[+$('xl-channel').value],x=r[$('xl-scope').value]
-      const names=[a.sources[r.ch==='cash'?2:0],a.sources[1]].map(id=>SheetStore.records.get(id)?.name||'장부')
+      const names=[a.sources[r.ch==='cash'?2:0],a.sources[1]].map(id=>ExcelLinks.rows.get(id)?.name||SheetStore.records.get(id)?.name||'장부')
       const files=`<p>${esc(names[0])} · ${esc(r.from)}<br>↔ ${esc(names[1])} · ${esc(r.to)}</p>`
       if(x.reason){$('xl-diff').innerHTML=files+`<p class="xl-warn">${esc(x.reason)}</p>`;return}
       const n=x.diff.filter(t=>!t[4]).length

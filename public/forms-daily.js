@@ -12,11 +12,11 @@
   const ymd = d => d.toISOString().slice(0,10)
   function dateOf(v,book) {
     const x = clean(v)
-    if (/^\d{5}(\.\d+)?$/.test(x)) {
+    if (/^\d{5,7}(\.\d+)?$/.test(x)) {
       const n = Math.floor(+x)+(book?.Workbook?.WBProps?.date1904?1462:0)
       return ymd(new Date((n-25569)*86400000))
     }
-    const m = /^(20\d\d)[년./-]?(\d\d?)[월./-]?(\d\d?)(?:일|$|T|\.)/.exec(x)
+    const m = /^([1-9]\d{3})[년./-]?(\d\d?)[월./-]?(\d\d?)(?:일|$|T|\.)/.exec(x)
     if(!m)return ''
     const d = new Date(Date.UTC(+m[1],+m[2]-1,+m[3]))
     return +m[2]===d.getUTCMonth()+1&&+m[3]===d.getUTCDate()?ymd(d):''
@@ -40,6 +40,65 @@
   function dated(book,addr) {
     return book.SheetNames.map(sheet=>({sheet,s:book.Sheets[sheet],date:dateOf(book.Sheets[sheet]?.[addr]?.v,book)}))
       .filter(r=>r.date).sort((a,b)=>b.date.localeCompare(a.date))
+  }
+  // Only the local SUM(rectangle) and additive references used in these forms
+  // are recomputed. Do not evaluate arbitrary workbook formulas or reuse cached
+  // values of unsupported expressions as dependencies of a new total.
+  function dailyCache(s,value,cleared){
+    const results={},memo=new Map(),active=new Set()
+    const coord=/^([A-Z]{1,2})([1-9]\d{0,2})$/
+    const col=v=>[...v].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0)
+    const letter=n=>n>26?String.fromCharCode(64+Math.floor((n-1)/26))+String.fromCharCode(65+(n-1)%26):String.fromCharCode(64+n)
+    const normalized=f=>String(f??'').replace(/\$/g,'').trim().toUpperCase()
+    function get(a,depth=0,range=false){
+      if(depth>32||active.has(a))return null
+      const cell=s[a]
+      if(!cell?.f||cleared.has(a)){
+        const v=value(a)
+        if(cell?.t==='e')return null
+        if(v===undefined||v===null||v==='')return 0
+        if(Number.isFinite(v))return v
+        if(range)return 0 // Excel SUM ignores text and booleans in a range.
+        return typeof v==='string'&&/^[+-]?\d+(\.\d+)?$/.test(v.trim())?Number(v):null
+      }
+      if(memo.has(a))return memo.get(a)
+      if(cell.F)return null
+      const f=normalized(cell.f)
+      if(!f||f.length>512)return null
+      active.add(a)
+      let n=null
+      const rect=f.match(/^SUM\(([A-Z]{1,2})([1-9]\d{0,2}):([A-Z]{1,2})([1-9]\d{0,2})\)$/)
+      if(rect){
+        const x=col(rect[1]),y=col(rect[3]),top=+rect[2],bottom=+rect[4]
+        if(x<=y&&top<=bottom&&y<=52&&bottom<=350&&(bottom-top+1)*(y-x+1)<=3000){
+          n=0
+          for(let i=top;i<=bottom&&n!=null;i++)for(let j=x;j<=y;j++){
+            const v=get(letter(j)+i,depth+1,true)
+            if(v==null){n=null;break}
+            n+=v
+          }
+        }
+      }else if(/^[+-]?(?:[A-Z]{1,2}[1-9]\d{0,2}|\d+(?:\.\d+)?)(?:[-+](?:[A-Z]{1,2}[1-9]\d{0,2}|\d+(?:\.\d+)?))*$/.test(f)){
+        n=0
+        for(const [,sign,term] of f.matchAll(/([+-]?)([A-Z]{1,2}[1-9]\d{0,2}|\d+(?:\.\d+)?)/g)){
+          const v=coord.test(term)?get(term,depth+1):Number(term)
+          if(v==null){n=null;break}
+          n+=sign==='-'?-v:v
+        }
+      }
+      active.delete(a)
+      if(!Number.isFinite(n))n=null
+      memo.set(a,n)
+      return n
+    }
+    for(const a of Object.keys(s)){
+      if(!s[a]?.f||cleared.has(a))continue
+      const p=a.match(coord)
+      if(!p||col(p[1])>52||+p[2]>350)continue
+      const value=get(a)
+      if(value!=null&&/[A-Z]/i.test(s[a].f))results[a]=value
+    }
+    return results
   }
   function incomes(ctx,out){
     const data={}
@@ -82,45 +141,59 @@
     const {wb,day,sources}=ctx, ym=day.slice(0,7), md=day.slice(5).replace('-','.')
     const monthly=!report&&wb.SheetNames.some(n=>/^\d{4}[.-]\d\d?$/.test(n)&&/잔액/.test(text(wb.Sheets[n],'G6')))
     const addr=report?'E5':'D3'
+    const layout=s=>report?/일일보고/.test(text(s,'B2')):/수입/.test(text(s,monthly?'K6':'E4'))
     const found=monthly?wb.SheetNames.map(sheet=>({sheet,date:sheet.replace('.','-').replace(/-(\d)$/,'-0$1'),s:wb.Sheets[sheet]}))
-      .filter(o=>/^\d{4}-\d\d$/.test(o.date)).sort((a,b)=>b.date.localeCompare(a.date)):dated(wb,addr)
+      .filter(o=>/^\d{4}-\d\d$/.test(o.date)&&layout(o.s)).sort((a,b)=>b.date.localeCompare(a.date)):dated(wb,addr).filter(o=>layout(o.s))
     const key=monthly?ym:day
     const exact=found.find(r=>r.date===key),prev=found.find(r=>r.date<key)
-    const dest=monthly?ym.replace('-','.'):md
-    const sheet=ctx.sheet||exact?.sheet||(wb.Sheets[dest]?dest:prev?.sheet)||found[0]?.sheet||wb.SheetNames[0]
+    // A reused December file can contain last January's 01.02. Never assign a
+    // new date to it. The cell date identifies the day, not its short tab name.
+    const collision=!monthly&&!exact&&!!wb.Sheets[md]
+    const dest=monthly?ym.replace('-','.'):collision?day.replaceAll('-','.'):md
+    const sheet=ctx.sheet||exact?.sheet||prev?.sheet||found[0]?.sheet||wb.SheetNames[0]
     const s=wb.Sheets[sheet]
     const out={sheet,notes:[],issues:[],stats:[],sections:[]}
     const unsupported=msg=>{out.issues.push(msg);return out}
     if(!s)return unsupported('선택한 양식 시트가 없습니다.')
     if(exact&&sheet!==exact.sheet)
       return unsupported('선택일의 시트가 이미 있습니다. '+exact.sheet+' 시트를 선택하거나 작성일을 바꾸세요.')
-    const wrongDay=monthly?sheet.replace('.','-')!==ym:dateOf(s[addr]?.v,wb)!==day
-    if(!exact&&wb.Sheets[dest]&&sheet!==dest)return unsupported('선택일과 이름이 같은 '+dest+' 시트가 있습니다. 해당 시트를 확인하세요.')
+    if(!exact&&wb.Sheets[dest])return unsupported('같은 이름의 '+dest+' 시트가 있습니다. 원래 시트의 기간과 양식을 확인하세요.')
+    if(collision)out.notes.push(md+' 시트가 이미 있어 새 시트에 연도를 함께 표시합니다.')
     if(report&&!/일일보고/.test(text(s,'B2')))return unsupported('총무 일일보고 표제를 찾지 못했습니다. 일자별 보고 시트를 선택하세요.')
     if(!report&&!/수입/.test(text(s,monthly?'K6':'E4')))return unsupported('경리일보 자금현황 표를 찾지 못했습니다. 날짜 또는 시트를 확인하세요.')
-    const copy=!exact&&wrongDay&&!wb.Sheets[dest]
+    const copy=!exact
+    if(copy&&!monthly&&(s[addr]?.f||s[addr]?.F))return unsupported('작성일 칸에 수식이 있습니다. 날짜를 직접 입력할 수 있는 일보를 선택하세요.')
     // FormGrid only clears prior inputs on the first preview of a new sheet.
     // Later recalculations must keep the new entries, even equal-value ones.
     const preparingCopy=copy&&!ctx.edits?.length
     const val=a=>ctx.value(sheet,a),num=a=>number(val(a))
     const fields=(title,columns,rows,description)=>{if(rows.length)out.sections.push({title,columns,rows,description})}
-    const oldFormula=[]
+    const oldFormula=[],clearOnCopy=new Set()
+    const fixedAmount=a=>!!s[a]?.f&&!s[a].F&&/^[\d()+\-*/., ]+$/.test(s[a].f)
     function field(a,type='text',suggest,reason,clear=copy){
-      if(copy&&clear&&s[a]?.f&&/^[\d()+\-*/., ]+$/.test(s[a].f))oldFormula.push(a)
-      if(s[a]?.f)return ctx.cell(sheet,a,type)
+      const replaceConstant=copy&&clear&&type==='number'&&fixedAmount(a)
+      if(replaceConstant)oldFormula.push(a)
+      if(s[a]?.f&&!replaceConstant)return ctx.cell(sheet,a,type)
       if(preparingCopy&&clear&&suggest===undefined&&filled(s[a]?.v)&&val(a)===s[a].v){
         suggest='';reason='전일 기입 내용 비우기'
       }
       if(!copy&&suggest!==undefined&&filled(s[a]?.v)&&type!=='date'&&String(s[a].v)!==String(suggest))
         reason=(reason||'기준일 자료')+' · 원본 값과 다름'
-      return ctx.cell(sheet,a,type,suggest,reason)
+      const c=ctx.cell(sheet,a,type,suggest,reason,replaceConstant)
+      if(copy&&clear&&!c.locked&&a!==addr&&(filled(s[a]?.v)||replaceConstant))clearOnCopy.add(a)
+      return c
     }
     function done(){
-      if(oldFormula.length)out.issues.push('이전 수치를 수식에 직접 입력한 칸이 있습니다. '+oldFormula.slice(0,10).join(', ')+' 등 잠긴 수식은 엑셀에서 확인하세요.')
+      if(oldFormula.length)out.issues.push('이전 거래 금액을 숫자 수식으로 입력한 '+oldFormula.slice(0,10).join(', ')+' 등은 새 시트에서 비웁니다. 셀을 참조하는 잠긴 수식은 유지합니다.')
       out.issues=[...new Set(out.issues)]
+      if(out.sections.length){
+        if(copy)out.clearOnCopy=[...clearOnCopy]
+        const edited=new Set((ctx.edits||[]).filter(e=>!e.sheet||e.sheet===sheet).map(e=>e.addr))
+        out.formulaCache=dailyCache(s,a=>clearOnCopy.has(a)&&!edited.has(a)?'':val(a),clearOnCopy)
+      }
       return out
     }
-    const helpers={out,s,ctx,day,ym,sources,sheet,copy,found,prev,field,fields,val,num}
+    const helpers={out,s,ctx,day,ym,sources,sheet,copy,found,prev,field,fields,val,num,canFill:a=>!s[a]?.f||copy&&fixedAmount(a)}
     if(monthly){
       monthlyLedger(helpers)
     }else{
@@ -135,7 +208,7 @@
       out.copyTo=dest
       out.notes.unshift(sheet+' 양식을 복제해 '+dest+' 시트를 추가합니다. 전일 거래는 지우고 기준일 자료를 채웁니다.')
       out.issues.unshift('복제 전에 계좌·상시 항목·대출 및 서식에 남아 있는 이전 날짜와 비고를 확인하세요.')
-    }else if(wrongDay)out.issues.unshift('시트 이름과 본문 날짜가 일치하지 않습니다. 기존 입력을 보존했으니 대상 기간을 먼저 확인하세요.')
+    }
     return done()
   }
 
@@ -172,7 +245,7 @@
         const amount=entry.sums[channel==='cash'?3+idx:idx===4?9:4+idx]
         if(!amount)continue
         const line=receiptRows.find(i=>text(s,'B'+i).includes(desc)&&
-          (channel==='cash'||text(s,'A'+i)===accountTag(row))&&!s['G'+i]?.f&&!assigned.has(i))
+          (channel==='cash'||text(s,'A'+i)===accountTag(row))&&h.canFill('G'+i)&&!assigned.has(i))
         if(line)assigned.set(line,[copy||!text(s,'B'+line)?dateLabel+' '+desc:undefined,amount])
         else out.issues.push(desc+' 입력 행을 식별하지 못했습니다. 계좌 합계와 수입명세의 차이를 확인하세요.')
       }
@@ -215,7 +288,7 @@
       if(outItems.length)break
     }
     const entryRows=range(pay.first,pay.last)
-    const room=entryRows.filter(i=>!s['G'+i]?.f&&(copy||!['B','D','E','G'].some(c=>filled(s[c+i]?.v))))
+    const room=entryRows.filter(i=>h.canFill('G'+i)&&(copy||!['B','D','E','G'].some(c=>filled(s[c+i]?.v))))
     if(outItems.length&&(!copy&&entryRows.some(i=>filled(s['G'+i]?.v)))){
       out.issues.push('기존 지출이 있어 중복 입력을 피했습니다. 월 장부와 직접 대조하세요.')
       outItems.length=0
@@ -230,8 +303,10 @@
     fields('수입 명세',['행','계정','내역','세부','금액','비고'],receiptRows.map(i=>{
       const pair=assigned.get(i),old=text(s,'B'+i)
       const replaced=copy&&(/정산|간병비|현금수입|중도금/.test(old)||/^\d+[/.-]/.test(old))
-      const desc=pair?.[0]||(replaced?old.match(/외래정산|중간정산|중도금|퇴원정산|간병비현금수입|병원비현금수입|간병비/)?.[0]:undefined)
-      return [i,label(s,'A'+i),field('B'+i,'text',desc,'수납 구분',replaced),field('D'+i,'text',undefined,undefined,false),
+      const category=replaced?old.match(/외래정산|중간정산|중도금|퇴원정산|간병비현금수입|병원비현금수입|간병비/)?.[0]:undefined
+      const desc=field('B'+i,'text',pair?.[0]||category,'수납 구분',replaced)
+      if(category)desc.copyDefault=category
+      return [i,label(s,'A'+i),desc,field('D'+i,'text',undefined,undefined,false),
         field('G'+i,'number',pair?.[1],'당일 수납 분류'),field('H'+i)]
     }),'이전 장부의 계정과 거래 항목을 검토하세요. 수납자명 대신 날짜와 정산 구분을 제안합니다.')
     const transfers=[]
@@ -262,8 +337,10 @@
       out.issues.push('수입·지출·카드 합계 수식 위치를 확인할 수 없습니다. 일일보고 시트를 확인하세요.')
       return
     }
-    const daily=(sources.ledger||[]).flatMap(b=>dated(b,'D3')).find(r=>r.date===day&&text(r.s,'E4')==='수입')?.s
-    if(!daily)out.issues.push('같은 날의 경리일보가 없습니다. 카드 수입과 지출 명세를 확인하세요.')
+    const ledgers=(sources.ledger||[]).flatMap(b=>dated(b,'D3')).filter(r=>r.date===day&&text(r.s,'E4')==='수입')
+    const daily=ledgers.length===1?ledgers[0].s:null
+    if(ledgers.length>1)out.issues.push('같은 날의 경리일보가 여러 개입니다. 중복 집계를 피하려면 한 개만 연결하세요.')
+    if(!ledgers.length)out.issues.push('같은 날의 경리일보가 없습니다. 카드 수입과 지출 명세를 확인하세요.')
     const account=[data.hana,data.kb,data.general].filter(Boolean)
     const medical=account.length?sum(account,x=>x.medical):undefined
     const care=sum(account,x=>x.care)+(data.cash?.care||0)
@@ -302,7 +379,7 @@
     const expRows=range(exp.first,exp.last)
     const inserts=new Map()
     for(const item of costs){
-      const free=r=>!inserts.has(r)&&!s['D'+r]?.f
+      const free=r=>!inserts.has(r)&&h.canFill('D'+r)
       const row=expRows.find(r=>free(r)&&text(s,'C'+r)===clean(item.desc))||
         expRows.find(r=>free(r)&&!filled(s['C'+r]?.v)&&!filled(s['D'+r]?.v))||
         (copy?expRows.find(free):undefined)
@@ -328,7 +405,7 @@
       }
       if(cards.length)break
     }
-    const cardRows=range(card.first,card.last), cardSlots=cardRows.filter(i=>!s['E'+i]?.f)
+    const cardRows=range(card.first,card.last), cardSlots=cardRows.filter(i=>h.canFill('E'+i))
     if(!cards.length)out.notes.push('해당 사용일의 법인카드 내역이 없습니다. 사용월과 청구월이 다를 수 있습니다.')
     if(cards.length>cardSlots.length)out.issues.push('법인카드 '+(cards.length-cardSlots.length)+'건이 기입 가능한 행을 초과했습니다.')
     fields('법인카드 사용',['행','사용 내역','부서','금액','비고'],cardRows.map(i=>{
@@ -389,9 +466,9 @@
     }
     const [year,mo]=ym.split('-'),end=new Date(Date.UTC(+year,+mo,0)).getUTCDate()
     const title=label(s,'A5'), period=year+'년 '+mo+'월 01일 ~ '+year+'년 '+mo+'월 '+end+'일'
-    const newTitle=title.replace(/20\d{2}\s*년.+$/,period)
+    const newTitle=title.replace(/\d{4}\s*년.+$/,period)
     fields('작성 기간',['항목','문구'],[['대상월',field('A5','text',newTitle!==title?newTitle:undefined,'대상월 실제 말일',false)]])
-    if(newTitle!==title)out.issues.push('기간 표기와 대상월을 확인하세요. 실제 말일로 제안합니다.')
+    if(newTitle!==String(val('A5')??'').trim())out.issues.push('기간 표기와 대상월을 확인하세요. 실제 말일로 제안합니다.')
     const accounts=range(7,openingEnd-1).filter(i=>text(s,'A'+i))
     const bankKey=v=>clean(v).replace(/은행|[()]/g,'')
     const totalsByAccount={}
@@ -419,7 +496,7 @@
           }
         }
         rows.push([i,field('A'+i,'text',undefined,undefined,false),
-          field('C'+i,'date',!filled(s['C'+i]?.v)&&num('S'+i)?day:undefined,'입력한 금액의 기준일'),
+          field('C'+i,'date',!filled(val('C'+i))&&num('S'+i)?day:undefined,'입력한 금액의 기준일'),
           field('G'+i),field('K'+i),field('S'+i,'number'),field('W'+i)])
       }
       fields(index?'지출 내역':'수입 내역',['행','계정','날짜','항목','내용','금액','비고'],rows,'다른 달 거래는 계정별 자동 합산에서 제외됩니다. 계정 구분이 동일한 행은 바로 위 구분을 따릅니다.')

@@ -65,6 +65,40 @@ const FormExport=(()=>{
     }
     c.insertBefore(child,c.firstChild)
   }
+  function editable(doc){
+    const protection=one(doc,'sheetProtection')
+    if(protection&&!['false','0'].includes(get(protection,'sheet')))throw Error('보호된 시트는 변경하지 않습니다. 편집 가능한 양식을 선택하세요.')
+  }
+  function resetTransactions(doc,addresses){
+    // Only invoked for the newly cloned worksheet. All cell styles stay put.
+    editable(doc)
+    const clear=new Set(addresses)
+    for(const c of tag(doc,'c')){
+      if(!clear.has(get(c,'r')))continue
+      const f=one(c,'f')
+      if(f&&(get(f,'t')&&!['normal'].includes(get(f,'t'))||!/^[\d()+\-*/., ]+$/.test(f.textContent)))
+        throw Error('수식 보호를 위해 새 시트의 이전 거래를 비울 수 없습니다. '+get(c,'r'))
+      for(const x of Array.from(c.children))if(['v','is','f'].includes(x.localName))x.remove()
+      c.removeAttribute('t')
+    }
+  }
+  function cacheTotals(doc,cache){
+    // Keep formulas untouched. The following day's report can consume the new
+    // cached results even if the user has never launched desktop Excel.
+    for(const c of tag(doc,'c')){
+      const v=cache[get(c,'r')]
+      if(!Number.isFinite(v))continue
+      const formula=one(c,'f')
+      if(!formula||get(formula,'t')==='array')continue
+      let child=one(c,'v')
+      if(!child){
+        child=element(c,'v')
+        c.insertBefore(child,formula.nextSibling)
+      }
+      c.removeAttribute('t')
+      child.textContent=String(v)
+    }
+  }
   function nextPath(pkg,path){
     const [,base,ext]=path.match(/^(.*?)(?:\d+)?(\.[^./]+)$/)
     let i=1
@@ -99,7 +133,7 @@ const FormExport=(()=>{
   async function copySheet(pkg,book,rels,types,sheetList,src,dst){
     const original=sheetList.find(t=>t.name===src)
     if(!original||!dst||dst.length>31||/[:\\/?*\[\]]/.test(dst)||sheetList.some(t=>t.name.toLowerCase()===dst.toLowerCase()))throw Error('복제하려는 시트 이름을 확인하세요.')
-    if(one(book,'workbookProtection')?.getAttribute('lockStructure')==='1')throw Error('통합 문서 구조가 보호되어 있습니다.')
+    if(['1','true'].includes(one(book,'workbookProtection')?.getAttribute('lockStructure')))throw Error('통합 문서 구조가 보호되어 있습니다.')
     const dest=nextPath(pkg,original.path)
     const ids=tag(rels,'Relationship').map(n=>get(n,'Id'))
     let i=1
@@ -143,7 +177,7 @@ const FormExport=(()=>{
     sheetList.push({name:dst,node,path:dest,rel})
     return doc
   }
-  async function create(file,{edits,sheet,copyTo}){
+  async function create(file,{edits,sheet,copyTo,formulaCache,clearOnCopy}){
     if(/\.xls$/i.test(file.name))return new Promise((resolve,reject)=>{
       const worker=new Worker('forms-xls.js')
       const timer=setTimeout(()=>finish(),60000)
@@ -167,17 +201,23 @@ const FormExport=(()=>{
       return {node,name:get(node,'name'),rel,path:part(wb,get(rel,'Target'))}
     })
     const changed=new Map()
-    if(copyTo)changed.set(copyTo,await copySheet(pkg,book,rels,types,list,sheet,copyTo))
+    if(copyTo){
+      if(clearOnCopy&&edits.some(e=>e.sheet!==sheet))throw Error('복제할 날짜 시트의 입력만 적용할 수 있습니다.')
+      const doc=await copySheet(pkg,book,rels,types,list,sheet,copyTo)
+      resetTransactions(doc,clearOnCopy||[])
+      changed.set(copyTo,doc)
+    }
     for(const item of edits){
       const name=copyTo&&item.sheet===sheet?copyTo:item.sheet
       const info=list.find(t=>t.name===name)
       if(!info)throw Error('원본에서 대상 시트를 찾지 못했습니다.')
       if(!changed.has(name))changed.set(name,parse(await pkg.text(info.path)))
       const doc=changed.get(name)
-      if(one(doc,'sheetProtection')&&!['false','0'].includes(get(one(doc,'sheetProtection'),'sheet')))throw Error('보호된 시트는 변경하지 않습니다. 편집 가능한 양식을 선택하세요.')
+      editable(doc)
       setValue(doc,item)
     }
     const active=copyTo||sheet
+    if(formulaCache&&changed.has(active))cacheTotals(changed.get(active),formulaCache)
     const index=list.findIndex(t=>t.name===active&&!['hidden','veryHidden'].includes(get(t.node,'state')))
     if(index>=0){
       const v=one(book,'workbookView')

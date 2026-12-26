@@ -2,7 +2,7 @@ class FormGrid {
   constructor(root,back,close){
     Object.assign(this,{root,back,close,worker:new Worker('forms-worker.js'),edits:new Map(),manual:[],section:'',query:'',page:0,dirty:false,working:false})
   }
-  dispose(){clearTimeout(this.timer);this.worker.terminate()}
+  dispose(){this.auto?.dispose();clearTimeout(this.timer);this.worker.terminate()}
   request(initial){
     return new Promise((resolve,reject)=>{
       const timeout=setTimeout(()=>{this.worker.terminate();reject(Error('분석 시간이 초과됐습니다. 자료 선택 화면으로 돌아가 참고 장부를 줄여 주세요.'))},120000)
@@ -21,6 +21,10 @@ class FormGrid {
     this.model=await this.request(input)
     this.sheet=this.model.sheet
     if(!draft)await this.prepareCopy()
+    if(input.linkId){
+      this.dirty=false
+      this.auto=new FormAutoSave(this,draft)
+    }else if(draft?.linked)this.recovery={linked:true,expected:draft.expected,original:draft.original,day:input.day}
     this.paint()
     this.root.scrollTop=0
   }
@@ -31,6 +35,11 @@ class FormGrid {
     return cells
   }
   key(c){return JSON.stringify([c.sheet,c.addr])}
+  fixedDate(c){
+    return !!this.model.copyTo&&c.sheet===this.sheet&&
+      (this.input.code==='report'?c.addr==='E5':this.input.code==='ledger'&&
+       (this.model.copyTo.match(/^\d{4}\.\d{2}$/)?c.addr==='A5':c.addr==='D3'))
+  }
   display(v){return typeof v==='number'?v.toLocaleString('ko-KR',{maximumFractionDigits:8}):String(v??'')}
   raw(c,v){
     if(v===''||v==null)return ''
@@ -50,7 +59,8 @@ class FormGrid {
   set(c,value,source){
     if(c.locked)return
     const key=this.key(c),raw=this.raw(c,value)
-    if(String(c.original??'')===String(value??''))this.edits.delete(key)
+    const newCell=this.model.copyTo&&c.sheet===this.model.sheet&&this.model.clearOnCopy?.includes(c.addr)
+    if(!newCell&&String(c.original??'')===String(value??''))this.edits.delete(key)
     else this.edits.set(key,{sheet:c.sheet,addr:c.addr,type:c.type,raw,value,original:c.original,source})
     this.dirty=true
   }
@@ -58,8 +68,12 @@ class FormGrid {
     if(!this.model.copyTo)return
     for(const c of this.cells.values()){
       if(c.locked||c.suggest===undefined||c.sheet!==this.sheet)continue
-      const date=c.type==='date'&&['D3','E5'].includes(c.addr)
-      if(date||c.original!=='')this.set(c,date?c.suggest:'',date?'작성일':'이전 자료 비움')
+      const date=this.fixedDate(c)
+      if(this.input.linkId&&this.input.code==='ledger'&&typeof c.suggest==='number'&&/^(직전 장부 같은 계정 이월|잔액 이월 합계|직전 월 시트 잔액|직전 월 계좌 합계)$/.test(c.reason)){
+        this.set(c,c.suggest,'잔액 이월');continue
+      }
+      if(date||c.original!==''&&(!this.model.clearOnCopy||this.model.clearOnCopy.includes(c.addr)))
+        this.set(c,date?c.suggest:(c.copyDefault??''),date?'작성일':c.copyDefault?'항목 유지':'이전 자료 비움')
     }
     if(this.edits.size)this.model=await this.request()
   }
@@ -77,6 +91,7 @@ class FormGrid {
       this.sheet=this.model.sheet
       if(oldSheet!==this.sheet)await this.prepareCopy()
       this.needsRefresh=false
+      if(this.auto&&fn&&oldSheet===this.sheet&&JSON.stringify([...this.edits])!==JSON.stringify([...prev]))this.auto.changed()
       this.paint()
       this.root.scrollTop=position
       return true
@@ -90,45 +105,59 @@ class FormGrid {
   }
   status(){
     const el=$('fs-progress')
-    if(el)el.textContent=`${this.edits.size}칸 변경${this.dirty?' · 미저장':''}`
+    if(el)el.textContent=`${this.edits.size}칸 변경${this.dirty&&!this.auto?' · 미저장':''}`
+    if(this.auto)this.auto.status(this.auto.message)
+  }
+  changes(m=this.model,edits=[...this.edits.values()]){
+    return {edits,sheet:m.sheet,copyTo:m.copyTo,formulaCache:m.formulaCache,clearOnCopy:m.clearOnCopy}
   }
   paint(){
     const m=this.model,all=this.cells
     this.cellList=[...all.values()]
     this.pending=this.cellList.filter(c=>!c.locked&&c.suggest!==undefined&&String(c.suggest)!==String(c.value))
     const notes=[...new Set(m.notes||[])],issues=[...new Set(m.issues||[])]
-    if(!this.section||!this.sectionsFor().some(s=>s.id===this.section))this.section=this.pending.length?'suggest':'s0'
+    const start=this.auto&&['ledger','report'].includes(this.input.code)?Math.max(0,m.sections.findIndex(s=>s.title===(this.input.code==='ledger'?'계정별 자금 현황':'수입 보고'))):0
+    if(!this.section||!this.sectionsFor().some(s=>s.id===this.section))this.section=this.pending.length?'suggest':'s'+start
     const sheetOptions=m.sheets.map((s,i)=>`<option value="${i}" ${m.sheet===s?'selected':''}>${esc(s)}</option>`).join('')
     const inputs=this.input.refs.map(r=>r.file.name)
     this.root.innerHTML=`<div class="fs-top">
-      <button class="xl-outline" id="fs-back">‹ 자료</button>
+      <button class="xl-outline" id="fs-back">${this.auto?'작성일·자료':'‹ 자료'}</button>
       <div class="grow"><small>${esc(groups[this.input.g])} · ${this.input.day}</small><h2>${this.title}</h2></div>
       <button id="fs-close" aria-label="작성 닫기">닫기 ✕</button>
       </div>
-      <div class="fs-inner fs-work">
-        <div class="fs-tools"><div class="grow"><strong>${esc(this.input.file.name)}</strong>
+      <div class="fs-inner fs-work${this.auto?' lk-work':''}">
+        ${this.recovery?'<p class="fs-tip">외부 변경 감지 · 임시 입력 사본입니다. 이 화면에서는 PC 원본에 쓰지 않습니다. 사본을 보관한 뒤 최신 장부와 대조하세요.</p>':''}
+        <div class="fs-tools"><div class="grow"><strong>${this.auto?'PC 원본에 자동 저장 · ':''}${esc(this.auto?this.input.path:this.input.file.name)}</strong>
+        ${this.auto?'<small>Excel에서는 이 장부를 닫아 두세요.</small>':''}
         <small>참고 자료 ${inputs.length}개${inputs.length?' · '+esc(inputs.join(' · ')):''}</small></div>
-        <label>작성 시트<select id="fs-sheet">${sheetOptions}</select></label></div>
-        ${m.copyTo?`<p class="fs-tip"><b>${esc(m.sheet)} → ${esc(m.copyTo)} 새 시트</b>　이전 거래 입력 칸을 비우고 새 날짜로 복제합니다. 서식의 고정 항목과 수식은 그대로 유지됩니다.</p>`:''}
+        <label>${m.copyTo?'복제 기준':'작성 시트'}<select id="fs-sheet">${sheetOptions}</select></label></div>
+        ${m.copyTo?`<p class="fs-tip"><b>${esc(m.sheet)} → ${esc(m.copyTo)} 새 시트</b>　이전 거래를 비우고 날짜를 바꿉니다. ${this.auto?'첫 입력이나 지금 저장을 누르면 PC에 반영됩니다.':''}${this.auto&&this.input.code==='ledger'?' 확인된 전일·전월 잔액을 이월했습니다.':''}</p>`:''}
         ${m.stats?.length?`<div class="fs-stats">${m.stats.map(([k,v,u])=>`<div><small>${esc(k)}</small><strong>${esc(this.display(v))}</strong> ${esc(u)}</div>`).join('')}</div>`:''}
-        ${issues.length?`<details class="fs-issues" ${this.issuesOpen??issues.length<=3?'open':''}><summary>확인할 항목 ${issues.length}건 · ${esc(issues[0].slice(0,85))}</summary><ul>${issues.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></details>`:''}
+        ${issues.length?`<details class="fs-issues" ${this.issuesOpen??(this.auto?!m.sections.length:issues.length<=3)?'open':''}><summary>확인할 항목 ${issues.length}건 · ${esc(issues[0].slice(0,85))}</summary><ul>${issues.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></details>`:''}
         ${notes.length?`<details class="fs-notes"><summary>계산 기준과 참고사항 · ${notes.length}건</summary><ul>${notes.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></details>`:''}
         <div class="fs-actions"><button id="fs-fill" class="primary" ${!this.pending.length?'disabled':''}>자동 작성 · ${this.pending.length}칸</button>
         <button class="xl-outline" id="fs-add-cell">＋ 직접 입력</button><button id="fs-update" class="xl-outline">다시 검산</button>
-        <button id="fs-reset">입력 초기화</button></div>
+        <button id="fs-reset">${this.auto?'이전 상태로':'입력 초기화'}</button></div>
         <div id="fs-section"></div>
         <p>수식 셀과 병합된 보조 칸은 보호합니다. 제안은 원본과 금액·기간을 대조한 뒤 반영하세요. 임시 저장과 파일 생성은 이 기기에서만 처리합니다.</p>
       </div>
-      <div class="fs-bottom"><small id="fs-progress" class="grow" role="status"></small>
-      <button id="fs-save" class="xl-outline">임시 저장</button><button id="fs-download" class="primary">엑셀 내려받기 ↓</button></div>`
+      <div class="fs-bottom"><div class="grow"><small id="fs-progress" role="status"></small>${this.auto?'<strong role="status" id="lk-state"></strong>':''}</div>
+      <button id="fs-save" class="${this.auto?'primary':'xl-outline'}">${this.auto?'지금 저장':'임시 저장'}</button><button id="fs-download" class="${this.auto?'xl-outline':'primary'}">${this.auto?'사본 ↓':'엑셀 내려받기 ↓'}</button></div>`
     this.status()
     const box=this.root.querySelector('.fs-issues')
     if(box)box.ontoggle=()=>this.issuesOpen=box.open
     $('fs-close').onclick=this.close
-    $('fs-back').onclick=()=>{if(!this.working&&(!this.dirty||confirm('저장하지 않은 변경을 버리고 자료를 다시 선택할까요?')))this.back()}
+    $('fs-back').onclick=async()=>{
+      if(this.auto){if(await this.auto.finish())this.back();return}
+      if(!this.working&&(!this.dirty||confirm('저장하지 않은 변경을 버리고 자료를 다시 선택할까요?')))this.back()
+    }
     $('fs-sheet').onchange=e=>{
       const sheet=m.sheets[+e.target.value]
       const reset=m.copyTo||['ledger','report'].includes(this.input.code)
+      if(this.auto&&(this.auto.pending||this.auto.running||reset&&this.auto.written)){
+        e.target.value=m.sheets.indexOf(m.sheet)
+        return alert('저장 완료 후 위의 작성일·자료에서 날짜를 바꿔 주세요.')
+      }
       if(reset&&this.edits.size){
         if(!confirm('기준 시트를 바꾸면 현재 작성 중인 일보 입력은 초기화됩니다. 계속할까요?')){e.target.value=m.sheets.indexOf(m.sheet);return}
       }
@@ -137,11 +166,27 @@ class FormGrid {
         this.sheet=sheet;this.resetTable()
       })
     }
-    $('fs-save').onclick=()=>this.save()
+    $('fs-save').onclick=()=>{
+      if(!this.auto)return this.save()
+      if(!this.auto.pending&&!this.auto.written&&m.copyTo)this.auto.changed()
+      if(this.auto.pending)this.auto.flush(true)
+      else this.auto.status(this.auto.written?'PC 저장 완료':'변경한 내용이 없습니다.')
+    }
     $('fs-download').onclick=()=>this.export()
     $('fs-update').onclick=()=>this.recalc()
     $('fs-fill').onclick=()=>this.apply()
     $('fs-reset').onclick=async()=>{
+      if(this.auto){
+        if(this.working||this.auto.running||!confirm('편집기를 열기 직전의 엑셀 파일로 되돌릴까요? 이번에 PC에 쓴 변경도 되돌립니다.'))return
+        this.working=true
+        try{
+          clearTimeout(this.auto.timer)
+          if(this.auto.written)await ExcelLinks.write(this.input.linkId,this.auto.expected,this.input.file,this.input.day,this.input.refIds)
+          await SheetStore.commit([],[this.draftId])
+          this.back()
+        }catch(e){alert(e.message)}finally{this.working=false}
+        return
+      }
       if(this.working||!confirm('이 파일과 작성일의 임시저장 및 수정값을 지우고 원본 기준으로 다시 불러올까요?'))return
       clearTimeout(this.timer)
       this.working=true
@@ -155,14 +200,16 @@ class FormGrid {
       finally{this.working=false;this.root.querySelector('.fs-work').inert=false}
     }
     $('fs-add-cell').onclick=()=>{
-      const addr=prompt('현재 시트에서 직접 입력할 셀 위치를 적어 주세요. 예) B12')?.trim().toUpperCase()
+      const answer=prompt('현재 시트의 셀 주소를 적어 주세요. 빈칸은 B12 숫자 또는 B12 날짜처럼 입력 형식을 지정할 수 있습니다.')?.trim().toUpperCase()
+      const [addr,format]=(answer||'').split(/\s+/)
       if(!addr)return
       const legacy=/\.xls$/i.test(this.input.file.name)
       if(!/^[A-Z]{1,3}[1-9]\d{0,6}$/.test(addr)||Number(addr.match(/\d+$/)[0])>(legacy?65536:1048576)||
         [...addr.replace(/\d+$/,'')].reduce((a,c)=>a*26+c.charCodeAt(0)-64,0)>(legacy?256:16384))return alert('셀 주소를 확인하세요.')
       const present=all.get(this.key({sheet:m.sheet,addr}))
-      if(present?.locked)return alert('수식 또는 보호된 칸입니다.')
-      if(!this.manual.some(x=>x.sheet===m.sheet&&x.addr===addr))this.manual=[...this.manual,{sheet:m.sheet,addr,type:present?.type}]
+      if(present?.locked||this.fixedDate({sheet:m.sheet,addr}))return alert('수식 또는 보호된 칸입니다.')
+      const type=present?.type||({'숫자':'number','날짜':'date','문자':'text'})[format]
+      if(!this.manual.some(x=>x.sheet===m.sheet&&x.addr===addr))this.manual=[...this.manual,{sheet:m.sheet,addr,type}]
       this.resetTable();this.section='manual'
       this.recalc()
     }
@@ -188,7 +235,7 @@ class FormGrid {
     this.working=true
     this.root.querySelector('.fs-work').inert=true
     try{
-      await SheetStore.commit([[this.draftId,{draft:true,changes:[...this.edits],sheet:this.sheet,manual:this.manual}]])
+      await SheetStore.commit([[this.draftId,{...this.recovery,draft:true,changes:[...this.edits],sheet:this.sheet,manual:this.manual}]])
       this.dirty=false
       $('fs-progress').textContent='이 기기에 임시 저장됨 · '+this.edits.size+'칸'
     }catch{alert('저장 공간을 확인하세요. 닫기 전에 엑셀 사본을 내려받아 주세요.')}
@@ -204,13 +251,13 @@ class FormGrid {
     try{
       $('fs-progress').textContent='기존 양식으로 사본 생성 중…'
       this.root.querySelector('.fs-work').inert=true
-      const changes={edits:[...this.edits.values()],sheet:m.sheet,copyTo:m.copyTo}
+      const changes=this.changes()
       const blob=unchanged?file:await FormExport.create(file,changes)
       const a=document.createElement('a')
       a.href=URL.createObjectURL(blob)
       a.download=file.name.replace(/(\.xls[xm]?)$/i,'_'+day+(unchanged?'_원본$1':'_작성본$1'))
       a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
-      this.dirty=false
+      if(!this.auto)this.dirty=false
       $('fs-progress').textContent='사본 생성 완료 · '+changes.edits.length+'칸'
     }catch(err){
       $('fs-progress').textContent='사본을 만들지 못했습니다.'
@@ -252,7 +299,8 @@ class FormGrid {
       if(!v||typeof v!=='object')return esc(this.display(v))
       const index=cells.push(v)-1
       if(v.apply)return `<button data-apply="${index}" class="xl-outline">반영</button>`
-      if(v.undo)return `<button data-undo="${index}" class="xl-outline">되돌리기</button>`
+      if(v.undo)return this.fixedDate(v.undo)?'작성일 기준':`<button data-undo="${index}" class="xl-outline">되돌리기</button>`
+      if(this.fixedDate(v))return `<span class="fs-lock">${esc(v.value)}<small>작성일 기준</small></span>`
       if(v.locked)return `<span class="fs-lock">${esc(this.display(v.value))}<small>${esc(v.addr)} · ${v.formula?'수식':'잠김'}</small></span>`
       const proposed=v.suggest!==undefined&&String(v.value)!==String(v.suggest)
       const date=v.type==='date',num=v.type==='number'
@@ -274,13 +322,38 @@ class FormGrid {
     $('fs-prev').onclick=()=>{this.page--;this.drawRows(section)}
     root.querySelectorAll('[data-cell]').forEach(el=>{
       const c=cells[el.dataset.cell]
-      el.onchange=()=>{
+      if(this.auto)el.oninput=e=>{
+        if(e.isComposing||el.validity.badInput)return
         try{
           this.set(c,el.value,'직접 입력')
+          c.value=el.value
+          el.dataset.captured=el.value
+          this.needsRefresh=true
+          el.closest('.fs-cell').classList.add('fs-edited')
+          this.auto.changed()
+          this.status()
+        }catch{
+          clearTimeout(this.auto.timer)
+          this.auto.status('입력 형식을 확인하세요.')
+        }
+      }
+      el.onchange=()=>{
+        try{
+          if(!this.auto||el.dataset.captured!==el.value){
+            this.set(c,el.value,'직접 입력')
+            this.auto?.changed()
+          }
           c.value=el.value
           this.needsRefresh=true
           el.closest('.fs-cell').classList.add('fs-edited')
           this.status()
+          if(this.auto){
+            clearTimeout(this.timer)
+            this.timer=setTimeout(()=>{
+              if(!this.working&&this.root.open&&!this.root.querySelector('input:focus,textarea:focus,select:focus'))this.recalc()
+            },650)
+            return
+          }
           $('fs-progress').textContent+=' · 다시 검산 가능'
           // Let tabbing and action buttons finish first. Do not replace an active input.
           clearTimeout(this.timer)
@@ -301,7 +374,13 @@ class FormGrid {
     })
     root.querySelectorAll('[data-undo]').forEach(el=>el.onclick=()=>{
       const item=cells[el.dataset.undo].undo
-      this.recalc(()=>{this.edits.delete(this.key(item));this.dirty=true})
+      this.recalc(()=>{
+        const c=this.cells.get(this.key(item))
+        if(c&&this.model.copyTo&&this.model.clearOnCopy?.includes(item.addr))
+          this.set(c,c.copyDefault??'',c.copyDefault?'항목 유지':'이전 자료 비움')
+        else this.edits.delete(this.key(item))
+        this.dirty=true
+      })
     })
   }
 }

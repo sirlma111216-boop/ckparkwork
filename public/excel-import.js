@@ -63,11 +63,11 @@ const ExcelInbox=(()=>{
   function viewBox(){
     return `<section class="xl-box xl-inbox">
       <div id="xl-drop" class="xl-drop" ondragover="event.preventDefault();this.classList.add('xl-drag')" ondragleave="this.classList.remove('xl-drag')" ondrop="event.preventDefault();this.classList.remove('xl-drag');ExcelInbox.scan(event.dataTransfer.files)">
-        <div class="xl-fileicon" aria-hidden="true">X</div><div class="grow"><h3>엑셀 자료 등록</h3>
-        <p>여러 파일을 선택하거나 이곳에 놓으세요. XLS · XLSX · XLSM</p></div>
+        <div class="xl-fileicon" aria-hidden="true">X</div><div class="grow"><h3>별도 자료 등록 · 사본</h3>
+        <p>한 번만 쓸 참고 자료를 넣으세요. 원본 자동 저장은 위의 업무 폴더 연결을 사용하세요.</p></div>
         <input hidden type="file" accept=".xls,.xlsx,.xlsm" multiple id="xl-files" onchange="ExcelInbox.scan(this.files)">
         <input hidden type="file" multiple webkitdirectory id="xl-folder" onchange="ExcelInbox.scan(this.files,true)">
-        <button class="xl-folder wide" ${busy?'disabled':''} onclick="$('xl-folder').click()">폴더 선택</button>
+        <button class="xl-folder wide" ${busy?'disabled':''} onclick="$('xl-folder').click()">폴더 사본</button>
         <button class="primary" ${busy?'disabled':''} onclick="$('xl-files').click()">＋ 파일 선택</button>
       </div>
       <small class="xl-private">엑셀 사본·파일명·대조 내역은 이 브라우저에만 보관합니다. 사업장·자료 종류·귀속월·일정·확인 상태는 공개 앱에서 공유됩니다. 공용 PC에서는 사용 후 기기 자료를 지워 주세요.</small>
@@ -155,7 +155,7 @@ const ExcelInbox=(()=>{
       const files={}
       for(const [i,id] of a.sources.entries()){
         if(!id)continue
-        const file=(await get(id))?.file
+        const file=(await ExcelLinks.read(id))?.file
         if(!file){failed=true;message='다른 기기에서 등록한 장부입니다. 이 기기에서 사용할 원장과 병원비 장부를 함께 등록하세요.';return false}
         files[['bank','receipt','cash'][i]]=file
       }
@@ -179,9 +179,9 @@ const ExcelInbox=(()=>{
   }
   function editDoc(id){
     if(busy)return
-    const r=db.excel[id],info=records.get(id)
+    const r=db.excel[id],info=ExcelLinks.rows.get(id)||records.get(id)
     show('자료 정보',`<h3>${esc(info?.name||'다른 기기에서 등록한 자료')}</h3>
-      ${info?.warnings.map(w=>`<p class="xl-warn">${esc(w)}</p>`).join('')||''}
+      ${info?.warnings?.map(w=>`<p class="xl-warn">${esc(w)}</p>`).join('')||''}
       <form id="xl-doc-edit">${fields(r,'edit','')}
       <label><input type="checkbox" id="xl-reviewed" ${r.s==='ok'?'checked':''}> 귀속월과 자료 내용을 확인했습니다</label>
       <p>분류를 바꾸면 이전 업무에서는 미등록으로 표시될 수 있습니다. 기존 업무가 필요 없으면 해당 업무의 일정 연결을 해제하세요.</p>
@@ -210,9 +210,16 @@ const ExcelInbox=(()=>{
     }
   }
   async function clear(){
-    if(busy||!confirm('이 브라우저에 보관한 엑셀 파일, 대조 내역과 임시 저장한 입력을 모두 지울까요? 공유된 자료 상태와 일정은 유지됩니다.'))return
-    try{await SheetStore.clear();staged.length=0;message='기기에 저장된 자료를 지웠습니다.';failed=false;render()}
+    if(busy||!confirm('이 브라우저에서 폴더 연결, 엑셀 사본·백업·대조 내역과 임시 입력을 지울까요? PC의 엑셀 파일과 공유 일정은 유지됩니다.'))return
+    try{await ExcelLinks.clear();await SheetStore.clear();staged.length=0;message='기기에 저장된 자료를 지웠습니다.';failed=false;render()}
     catch{alert('브라우저 설정에서 사이트 데이터를 확인하세요.')}
   }
-  return {viewBox,scan,discard,change,apply,editDoc,recalc,clear,get pending(){return staged.length},get busy(){return !!busy}}
+  async function attach({id,k,g,ym,s}){
+    const meta={k,g,ym,s,at:Date.now()}
+    const key=keyFor(meta),copy={...db,excel:{...db.excel,[id]:meta},xplan:{...db.xplan,[key]:db.xplan[key]||defaults(key)}}
+    if(!validBackup(copy)||new Blob([JSON.stringify(copy)]).size>1450000)return alert('일정 등록 한도를 확인하세요.')
+    db.excel[id]=meta;activate(meta);selected=ym+'-01';group=-1;save()
+    if(isBook(k)&&inspect(key).pair)await recalc(key)
+  }
+  return {viewBox,scan,discard,change,apply,editDoc,recalc,clear,attach,get pending(){return staged.length},get busy(){return !!busy}}
 })()

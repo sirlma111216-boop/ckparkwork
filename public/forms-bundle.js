@@ -18,8 +18,7 @@ const ClosingDesk=(()=>{
     const p=plan&&SheetPlan.split(plan)
     const code=p?.code==='withholding'?'withholding':p?.code==='sales'?'vat':'closing'
     const ym=p?.ym||selected.slice(0,7)
-    const docs=Object.entries(db.excel).filter(([id])=>SheetStore.records.has(id))
-      .map(([id,r])=>({...r,id,...SheetStore.records.get(id),g:r.g,k:r.k,ym:r.ym}))
+    const docs=ExcelLinks.sources()
     state={code,g:p?.g||([2,1,3].includes(group)?group:2),ym,...period(ym,code),docs,extras:[],picked:new Set(),message:''}
     $('modal').close()
     root().oncancel=e=>{e.preventDefault();close()}
@@ -146,7 +145,7 @@ const ClosingDesk=(()=>{
     try{
       for(const r of rows){
         busy(`파일 확인 중　${result.length+1} / ${rows.length}`)
-        const file=r.file||(await SheetStore.get(r.id))?.file
+        const file=r.file||(await ExcelLinks.read(r.id))?.file
         if(!file)throw Error('이 기기에 원본이 없습니다. 파일을 다시 선택하세요.')
         total+=file.size
         if(total>200*1024*1024)throw Error('200MB 이내로 나눠서 선택하세요.')

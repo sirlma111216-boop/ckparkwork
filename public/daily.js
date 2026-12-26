@@ -93,6 +93,7 @@ function dailyView(d, filteredHTML) {
     </div>
     ${routines.length ? routines.map(routineLine).join('') : '<p>'+(daily.length ? '일일 루틴을 모두 마쳤습니다.' : '이날 예정된 일일 루틴이 없습니다.')+'</p>'}
     ${ExcelDesk.reminders(d)}
+    ${ExcelLinks.dayPanel()}
   </section>`
   const common = shared.count
     ? '<details class="day-card shared-tasks" open><summary>먼저 처리할 일 · '+esc(groups[0])+' '+shared.count+'건</summary>'+shared.html+'</details>'

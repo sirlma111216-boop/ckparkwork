@@ -11,6 +11,23 @@ ExcelMatch.extract=(wb,kind)=>{
   return kinds.get(kind)
 }
 let current
+// For additional workbooks without a domain-specific template, expose a bounded
+// range of ordinary cells. Any other address is reachable via direct entry.
+FormDrivers.workbook=({wb,sheet,cell})=>{
+  sheet=sheet||wb.SheetNames.find((_,i)=>!wb.Workbook?.Sheets?.[i]?.Hidden)||wb.SheetNames[0]
+  const ws=wb.Sheets[sheet],rows=[]
+  const range=XLSX.utils.decode_range(ws['!ref']||'A1')
+  const notes=['표에 없는 칸은 직접 입력에서 셀 주소를 추가하세요. 수식은 Excel에서 열 때 다시 계산됩니다.']
+  for(let r=range.s.r;r<=Math.min(range.e.r,range.s.r+2499)&&rows.length<2500;r++){
+    for(let c=range.s.c;c<=Math.min(range.e.c,range.s.c+127)&&rows.length<2500;c++){
+      const a=XLSX.utils.encode_cell({r,c}),v=ws[a]
+      if(!v||v.t==='z'||!['s','n','str'].includes(v.t))continue
+      const type=v.t==='n'?XLSX.SSF.is_date(v.z||'')?'date':'number':'text'
+      rows.push([a,cell(sheet,a,type)])
+    }
+  }
+  return {sheet,notes,sections:[{title:'셀 목록',columns:['셀 위치','입력값'],description:'시트 앞부분의 값이 있는 셀을 최대 2,500칸까지 표시합니다. 다른 칸은 직접 입력으로 추가하세요.',rows}]}
+}
 const cellId=(sheet,addr)=>JSON.stringify([sheet,addr])
 const ms=86400000
 function dayOf(serial,old){
@@ -21,17 +38,24 @@ function dayOf(serial,old){
 function validAddr(addr){
   return /^[A-Z]{1,3}[1-9]\d{0,6}$/.test(addr)&&XLSX.utils.decode_cell(addr).c<16384&&XLSX.utils.decode_cell(addr).r<1048576
 }
-function guarded(ws,addr){
+function guarded(ws,addr,copyNumber=false){
   if(!ws||!validAddr(addr))return true
   const c=ws[addr],p=XLSX.utils.decode_cell(addr)
-  if(c?.f||c?.F||ws['!protect'])return true
+  if((c?.f&&!(copyNumber&&/^[\d()+\-*/., ]+$/.test(c.f)))||c?.F||ws['!protect'])return true
   return (ws['!merges']||[]).some(({s,e})=>s.r<=p.r&&p.r<=e.r&&s.c<=p.c&&p.c<=e.c&&(p.r!==s.r||p.c!==s.c))
 }
 function render(job){
-  const {wb,code}=current,changed=new Map()
+  const {wb,code}=current,changed=new Map(),checkCopy=[]
   for(const item of job.edits){
     const {sheet,addr,raw}=item
-    if(guarded(wb.Sheets[sheet],addr)||!(typeof raw==='string'||Number.isFinite(raw)))throw Error('edit')
+    const ws=wb.Sheets[sheet]
+    if(guarded(ws,addr)){
+      // A literal sum typed as a past transaction may be an input in a new
+      // day only. The driver independently confirms the copy and exact cell.
+      if(!['report','ledger'].includes(code)||guarded(ws,addr,true)||!(raw===''||Number.isFinite(raw)))throw Error('edit')
+      checkCopy.push(item)
+    }
+    if(!(typeof raw==='string'||Number.isFinite(raw)))throw Error('edit')
     changed.set(cellId(sheet,addr),raw)
   }
   const old=!!wb.Workbook?.WBProps?.date1904
@@ -39,14 +63,15 @@ function render(job){
     const id=cellId(sheet,addr)
     return changed.has(id)?changed.get(id):wb.Sheets[sheet]?.[addr]?.v
   }
-  function cell(sheet,addr,type='text',suggest,reason){
+  function cell(sheet,addr,type='text',suggest,reason,copyNumber=false){
     const ws=wb.Sheets[sheet],c=ws?.[addr]
     const display=v=>type==='date'?dayOf(v??'',old):v??''
-    return {sheet,addr,type,locked:guarded(ws,addr),original:display(c?.v),value:display(value(sheet,addr)),
-      suggest:suggest==null?undefined:display(suggest),reason:reason||'',formula:!!(c?.f||c?.F)}
+    return {sheet,addr,type,locked:guarded(ws,addr,copyNumber),original:display(c?.v),value:display(value(sheet,addr)),
+      suggest:suggest==null?undefined:display(suggest),reason:reason||'',formula:!copyNumber&&!!(c?.f||c?.F)}
   }
   const model=FormDrivers[code]({...current,sheet:job.sheet,edits:job.edits,cell,value})
   if(!model||!wb.Sheets[model.sheet])throw Error('layout')
+  if(checkCopy.some(e=>!model.copyTo||e.sheet!==model.sheet||!model.clearOnCopy?.includes(e.addr)))throw Error('edit')
   model.sections ||= []
   model.issues ||= []
   if(current.siteConflict)model.issues.unshift('사업장이 다르게 인식된 자료가 있습니다. 연결한 원본과 대상 사업장을 확인하세요.')

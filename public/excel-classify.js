@@ -167,5 +167,13 @@
       byName === kind && [byShape,bySheet,byTitle].includes(kind) ? 'high' : 'medium'
     return {kind,g,ym,confidence,warnings}
   }
-  self.ExcelClassify = {classify}
+  function hint(path,ym){
+    const folders=path.split(/[\\/]/).map(clean)
+    const name=folders.pop().replace(/\.xls[xmb]?$/i,'')
+    const k=kindOf(name)||folders.slice().reverse().map(kindOf).find(Boolean)||'other'
+    const g=folders.slice().reverse().map(site).find(Boolean)||site(name)||
+      (['feeTotal','feeDetail'].includes(k)?1:['ledger','cash','receipt','report','carePay','careWork','transfer'].includes(k)?2:0)
+    return {k,g,ym:period(k,name,folders,[],[],ym,[])}
+  }
+  self.ExcelClassify = {classify,hint}
 })()
