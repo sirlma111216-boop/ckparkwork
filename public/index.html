@@ -1,4 +1,5 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>채경 Workspace</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="mobile.css"><link rel="stylesheet" href="register.css"><link rel="stylesheet" href="calendar.css"><link rel="stylesheet" href="daily.css">
+<link rel="stylesheet" href="excel.css">
 <header><div class="bar">
   <div class="brand">
     <b aria-hidden="true">✓</b>
@@ -10,4 +11,6 @@
 <section id="gate"><h2>채경 Workspace</h2><p id="gateText">업무를 불러오고 있습니다.</p><button class="primary" onclick="location.reload()">다시 연결</button></section>
  <div hidden id="notice" role="alert"></div><main hidden><div class="bar datebar"><h1 id="heading"></h1><button class="prev" aria-label="이전" onclick="move(-1)">‹</button><button class="next" aria-label="다음" onclick="move(1)">›</button><button class="today" onclick="go(today)">오늘</button><span class="grow"></span><input type="date" id="jump" aria-label="날짜 선택" onchange="if(value)go(value)"></div>
 <div id="filters" class="bar"></div><section id="metrics"></section><div id="workspace"><article id="board"></article><aside id="side"></aside></div><footer>2028년부터는 예상 공휴일을 표시합니다. 설정에서 휴무일을 조정할 수 있습니다. 실제 출금일과 신고 기한은 별도로 확인하세요.</footer></main>
-<dialog id="modal"></dialog><script src="data.js"></script><script src="model.js"></script><script src="future.js"></script><script src="app.js"></script><script src="editor.js"></script><script src="register.js"></script><script src="calendar.js"></script><script src="daily.js"></script><script type="module" src="sync.js"></script></html>
+<dialog id="modal"></dialog><script src="data.js"></script><script src="model.js"></script><script src="future.js"></script><script src="app.js"></script><script src="editor.js"></script><script src="register.js"></script><script src="calendar.js"></script><script src="daily.js"></script>
+<script src="excel-model.js"></script><script src="excel-store.js"></script><script src="excel-import.js"></script><script src="excel.js"></script>
+<script type="module" src="sync.js"></script></html>

@@ -1,17 +1,18 @@
 const $=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;').replaceAll('>','&gt;')
 const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'})
 let selected=today,view=0,group=-1,items=[],pool=[],mode=-1
-const pages=['오늘 실행','주간','월간','결재 관리','반복 업무','업무 대장']
+const pages=['오늘 실행','주간','월간','결재 관리','반복 업무','업무 대장','엑셀 자료']
 function go(d){selected=d;mode=-1;render()}
 function page(i){view=i;go(selected);window.scrollTo(0,0)}
-const mobileTabs=['오늘','주간','월간','결재','반복','대장']
+const mobileTabs=['오늘','주간','월간','결재','반복','대장','엑셀']
 const symbols=[
  'M9 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4M9 3h6v4H9zM8 14l3 3 5-6',
  'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M3 9h18M9 9v11M15 9v11',
  'M4 5h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1M8 3v4m8-4v4M3 10h18M8 14h1m3 0h1m3 0h1M8 17h1m3 0h1',
  'M14 3H5v18h14V8l-5-5ZM14 3v6h5M8 14l3 3 5-5',
  'M3 10V8a3 3 0 0 1 3-3h14l-3-3m3 3-3 3M21 14v2a3 3 0 0 1-3 3H4l3 3m-3-3 3-3',
- 'M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1M8 3v18M12 8h5m-5 5h4'
+ 'M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1M8 3v18M12 8h5m-5 5h4',
+ 'M4 3h16v18H4zM4 8h16M10 8v13M4 14h16'
 ]
 function tabButton(name,i){
  return '<button aria-label="'+name+'" '+(view===i?'aria-current="page" class="on"':'')+' onclick="page('+i+')"><span class="wide">'+name+'</span><span class="phone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+symbols[i]+'"/></svg>'+mobileTabs[i]+'</span></button>'
@@ -27,9 +28,9 @@ function active(d){return items.filter(t=>!t.done&&t.days[0]<=d&&t.d>=d)}
 function queue(d){return items.filter(t=>!t.done&&t.next<=d&&(t.type!=='매일'||t.d===d)&&t.d>=add(d,-31)&&(!t.n||t.d>=db.start||d<db.start||t.p))}
 function row(t){
  const i=pool.indexOf(t),late=!t.done&&t.next<today
- return `<div class="row ${t.done?'done':''}"><button aria-label="${esc(t.title)} ${t.a?'단계 보기':t.done?'완료 취소':'완료'}" class="check" onclick="advance(${i})">${t.done?'✓':t.p?'−':''}</button><button class="detail" onclick="edit(${i})"><small>${color(t.g)}${esc(groups[t.g])} · ${esc(t.type)} · 처리 ${md(t.d)}${t.raw!==t.d?' (원래 '+md(t.raw)+')':''}</small><strong>${esc(t.title)}</strong>${t.a?'<progress max="'+t.steps.length+'" value="'+t.p+'"></progress>':''}${t.note?'<small class="memo">'+esc(t.note)+'</small>':''}<small class="${late?'late':'accent'}">${t.done?((db.completedOn[t.key]?.[t.p-1]?md(db.completedOn[t.key][t.p-1])+' ':'')+'완료'):(late?'지연 · ':'')+md(t.next)+' '+(t.a?t.steps[t.p]:'처리 예정')+(t.a?' · '+t.p+'/'+t.steps.length:'')}</small></button>${btn('›','edit('+i+')','wide')}</div>`
+ return `<div class="row ${t.done?'done':''}"><button aria-label="${esc(t.title)} ${t.a?'단계 보기':t.done?'완료 취소':'완료'}" class="check" onclick="advance(${i})">${t.done?'✓':t.p?'−':''}</button><button class="detail" onclick="edit(${i})"><small>${color(t.g)}${esc(groups[t.g])} · ${esc(t.type)} · 처리 ${md(t.d)}${t.raw!==t.d?' (원래 '+md(t.raw)+')':''}</small><strong>${esc(t.title)}</strong>${t.sheetKeys?'<small class="xl-warn">'+esc(SheetPlan.summary(t))+'</small>':''}${t.a?'<progress max="'+t.steps.length+'" value="'+t.p+'"></progress>':''}${t.note?'<small class="memo">'+esc(t.note)+'</small>':''}<small class="${late?'late':'accent'}">${t.done?((db.completedOn[t.key]?.[t.p-1]?md(db.completedOn[t.key][t.p-1])+' ':'')+'완료'):(late?'지연 · ':'')+md(t.next)+' '+(t.a?t.steps[t.p]:'처리 예정')+(t.a?' · '+t.p+'/'+t.steps.length:'')}</small></button>${btn('›','edit('+i+')','wide')}</div>`
 }
-function advance(i){let t=pool[i];if(t.a)return edit(i);stepProgress(t.key,+!t.done);save()}
+function advance(i){let t=pool[i];if(t.a||t.checkKey)return edit(i);stepProgress(t.key,+!t.done);save()}
 const empty='<p>해당 업무가 없습니다.</p>'
 function block(name,list){return '<h3>'+name+' <em>'+list.length+'</em></h3>'+(list.map(row).join('')||empty)}
 const expandedStages=new Set()
@@ -81,8 +82,9 @@ function render(){
  const stages=[...approvalSteps,'완료']
  for(const step of [1,2,0,3,4])html+=approvalSection(stages[step],step,list.filter(t=>t.p===step))
  }else if(view===5)html=registerView()
+ else if(view===6)html=ExcelDesk.viewBox()
  else html='<h3>반복 업무 관리</h3><p>여기서 수정하면 모든 회차에 적용됩니다. 개별 수정한 회차는 유지됩니다.</p>'+rules().map((t,i)=>matches(t)?btn(color(t.g)+(t.daily?'매일':(t.yearMonth?'매년 '+t.yearMonth+'월 ':'매월 ')+(t.n===31?'말일':t.n+'일'))+'　'+esc(t.title)+'　›','edit(-1,'+i+')','rule'):'').join('')
- $('board').innerHTML=html
+ $('board').innerHTML=(view===1||view===2?ExcelDesk.reminders(d):'')+html
  const yearTasks=db.annual[m]??annual[+m.slice(5,7)-1].split(/ · | \/ /).filter(Boolean)
  const annualBox='<h3>이달의 연간 업무</h3>'+yearTasks.map((v,i)=>'<div class="bar">'+btn(db.progress[m+i]?'✓':'',"toggleYear("+i+")",'check')+btn(esc(v),'annualEdit('+i+')',db.progress[m+i]?'strike':'')+'</div>').join('')+btn('＋ 항목 추가','annualEdit(-1)','accent')
  const holiday=db.off.includes(d)?'휴무':db.work.includes(d)?'':holidays[d]

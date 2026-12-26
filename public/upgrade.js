@@ -2,6 +2,9 @@
 // independent keys for edits, deletions and completion. Never fan out an existing
 // exception or sign-off: that month's previously edited record remains as entered.
 export function upgrade(data) {
+  data.excel ??= {}
+  data.xplan ??= {}
+  data.xmatch ??= {}
   if(data.workflow===2)return data
   const original=data.tasks.slice()
   const ids=new Set(original.map(t=>t.id))

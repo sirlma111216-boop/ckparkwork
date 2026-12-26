@@ -1,0 +1,113 @@
+/* Workbook registration and review */
+body[data-view="6"] #metrics,body[data-view="6"] #side{display:none}
+body[data-view="6"] #workspace{display:block}
+body[data-view="6"] #board{border:0;padding:0;background:none;box-shadow:none}
+.xl-view,.xl-cards{display:grid;gap:16px;min-width:0}
+.xl-view{grid-template-columns:minmax(0,1fr);margin-top:18px;overflow-wrap:anywhere}
+.xl-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+.xl-box,.xl-counts,.xl-alert{background:white;border:1px solid #dbe4ee;border-radius:16px;padding:20px;min-width:0}
+.xl-view h3,.xl-view h2{margin:0;font-size:18px}
+.xl-view h2{font-size:22px}
+.xl-view button,.xl-needs label{min-height:40px}
+.xl-view button:disabled,#modal button:disabled{opacity:.45;cursor:default}
+.xl-view p{margin:7px 0;line-height:1.65}
+.xl-drop{display:flex;align-items:center;gap:14px;padding:21px;border:1.5px dashed #87bdb4;border-radius:13px;background:#f1f9f7}
+.xl-drag{background:#d7f3eb;outline:2px solid #108777}
+.xl-fileicon{flex:none;display:grid;place-items:center;background:#12695e;color:white;width:44px;height:48px;font-size:23px;font-weight:700;border-radius:9px}
+.xl-drop p{margin:3px 0 0;color:#416762;font-size:14px}
+.xl-drop h3{color:#144f49}
+.xl-outline,.xl-folder{border:1px solid #cfdee5;background:white;color:#0b665d;font-size:14px}
+.xl-private{margin-top:14px;line-height:1.55}
+#xl-status:not(:empty){padding-top:12px;font-weight:700}
+.xl-stage,.xl-doc{border-top:1px solid #e3e9f0;padding:14px 0}
+.xl-stage,.xl-doc,.xl-stage .grow,.xl-doc .grow,.xl-fields label,#xl-diff,.xl-needs{min-width:0;overflow-wrap:anywhere}
+.xl-doc{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.xl-doc:last-child{padding-bottom:0}
+.xl-doc small{font-size:13px;margin-top:4px}
+.xl-fields{display:grid;grid-template-columns:1fr 1.3fr 1fr;gap:14px}
+.xl-fields select,.xl-fields input{min-width:0;max-width:100%;background:#f7f9fc}
+.xl-action{position:sticky;bottom:0;z-index:2;padding-top:12px;background:white;border-top:1px solid #dbe4ee}
+.xl-line select{width:auto;margin:0}
+.xl-counts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:15px 0}
+.xl-counts div{padding:0 20px;color:#435976;font-weight:600}
+.xl-counts div+div{border-left:1px solid #e2e9f1}
+.xl-counts b{float:right;color:#0c6b61;font-size:20px}
+.xl-counts div:nth-child(2) b{color:#b64130}
+.xl-card{display:flex;flex-direction:column;align-items:stretch;gap:12px}
+.xl-site,.xl-chip{display:inline-block;padding:4px 9px;border-radius:7px;background:var(--bg);color:var(--c);font-weight:bold;font-size:13px}
+.xl-site i{margin-right:5px}
+.xl-tags,.xl-controls{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.xl-chip{line-height:1.6}
+.xl-ok{color:#156357;background:#e2f6ee}
+.xl-missing{color:#a33832;background:#fff0ed}
+.xl-review{color:#8e551b;background:#fff1d8}
+.xl-warn{color:#9a441c}
+small.xl-warn{margin-top:5px}
+.xl-muted{background:#f5f6f9}
+.xl-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.xl-steps button{padding:7px 0;background:#f1f4f9;font-size:14px}
+.xl-steps button.current{color:#07594f;background:#dcf3ee}
+.xl-controls{margin-top:auto;padding-top:10px;border-top:1px solid #e6eaf0}
+.xl-controls button{font-size:14px}
+.xl-empty{text-align:center;padding-block:34px}
+.xl-empty p{max-width:620px;margin:10px auto}
+.xl-needs{border:1px solid #dbe4ee;border-radius:12px;display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.xl-needs legend{color:#0d685f;font-weight:700}
+.xl-needs label{padding:8px 5px;margin:0;font-size:14px;display:flex;align-items:center;gap:4px;font-weight:500}
+.xl-needs label:has(:checked){background:#e9f7f3;border-radius:7px}
+.xl-needs input{accent-color:#146e60}
+.xl-inline{margin-top:10px;background:#edf5f9;color:#174767;text-align:left;width:100%}
+.xl-alert{padding:10px 12px;background:#edf3fa;border:0;font-size:14px;margin-bottom:12px;display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.xl-alert b{margin-right:6px}
+.xl-alert button{font-size:13px;padding:6px 9px;background:white;border:1px solid #dae1ee;text-align:left}
+.day-priority .xl-alert{margin:12px 0 0}
+.xl-calendar{overflow-wrap:anywhere}
+.month-event.xl-approval{background:#f0f1f4;box-shadow:inset 3px 0 var(--c)}
+#modal:has(#xl-plan),#modal:has(#xl-doc-edit),#modal:has(#xl-diff){width:min(670px,96vw);overflow-wrap:anywhere}
+#xl-diff .xl-counts{font-size:13px}
+#xl-diff .xl-counts b{float:none;display:block}
+#xl-diff .xl-counts div{padding:0 10px}
+.xl-scroll{max-height:40vh;overflow:auto}
+.xl-table{width:100%;text-align:left;border-collapse:collapse;font-size:14px}
+.xl-table th,.xl-table td{padding:7px;border-bottom:1px solid #e4e9f1}
+.xl-table th{position:sticky;top:0;background:#edf2f7}
+.xl-table td:first-child{white-space:nowrap}
+#modal:has(#xl-diff) label{min-width:0}
+@media(max-width:1240px) and (min-width:741px){
+  header>.bar{padding-block:10px}
+  header #nav{order:5;width:100%;justify-content:space-around}
+}
+@media(max-width:900px){
+  .xl-cards{grid-template-columns:minmax(0,1fr)}
+  .xl-counts b{float:none;display:block;font-size:22px}
+}
+@media(max-width:740px){
+  header #nav{grid-template-columns:repeat(7,minmax(0,1fr))}
+  header #nav button{font-size:12px;min-width:0}
+  .xl-view,.xl-cards{gap:12px}.xl-view{margin:10px 0}
+  .xl-box,.xl-drop{padding:13px}
+  .xl-drop{display:grid;grid-template-columns:auto 1fr}
+  .xl-drop .primary{grid-column:1/-1;width:100%}
+  .xl-fileicon{width:34px;height:39px;font-size:19px}
+  .xl-private,.xl-view p{font-size:13px}
+  .xl-fields{grid-template-columns:1fr 1fr;gap:6px}
+  .xl-fields label{margin:3px 0}
+  .xl-fields label:nth-child(2){grid-row:2;grid-column:1/-1}
+  .xl-fields select,.xl-fields input{font-size:15px;padding:8px 4px}
+  .xl-fields input[type="month"]{min-height:42px}
+  .xl-action{bottom:calc(72px + env(safe-area-inset-bottom));padding:8px 0}
+  .xl-counts{font-size:13px;text-align:center}
+  .xl-counts div,#xl-diff .xl-counts div{padding:0 2px}
+  .xl-card{gap:10px}
+  .xl-line h2{font-size:18px;min-width:100%}
+  .xl-line select{flex:1;min-width:0}
+  .xl-card h3{font-size:17px}
+  .xl-card .xl-outline{font-size:13px;padding:4px 7px}
+  .xl-table{font-size:12px}
+  .xl-table td,.xl-table th{padding:8px 3px;text-align:center}
+  .xl-doc .grow{flex-basis:55%}
+  .xl-needs{padding:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .xl-needs label{font-size:13px}
+  .xl-alert button{min-height:37px}
+  #modal:has(#xl-diff),#modal:has(#xl-plan),#modal:has(#xl-doc-edit){padding:14px}
+}

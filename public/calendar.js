@@ -33,9 +33,14 @@ function toggleMonthPrep(button) {
 function monthlyCalendar(d) {
   const first = month(d), end = month(d, 1)
   const weekdays = [...week].map(name => '<span>' + name + '</span>').join('')
-  const starts = new Map()
+  const starts = new Map(), approvals = new Map()
   for (const task of items) {
     if (!task.a || !task.days?.length) continue
+    if (task.sheetKeys) for (const step of [1,2]) {
+      const when=task.days[step]
+      if (!approvals.has(when)) approvals.set(when,[])
+      approvals.get(when).push([task,step])
+    }
     const start = task.days[0]
     if (start === task.d) continue
     if (!starts.has(start)) starts.set(start, [])
@@ -51,6 +56,7 @@ function monthlyCalendar(d) {
         onclick="edit(${taskIndex.get(task)})">
       <span class="event-group">${finished?'✓ ':''}${groupName}</span>
       <span class="event-name">${esc(task.title)}</span>
+      ${task.checkKey||task.sheetKeys?'<span class="event-meta xl-calendar">'+esc(task.checkKey?task.note:SheetPlan.summary(task))+'</span>':''}
       ${label ? '<span class="event-meta">'+label+'</span>' : ''}
     </button>`
   }
@@ -90,6 +96,9 @@ function monthlyCalendar(d) {
           onclick="addOn('${date}',group)">＋</button>
       </div>
       ${eventList(processing)}
+      ${(approvals.get(date)||[]).map(([t,n])=>`<button class="month-event xl-approval c${t.g}${t.p>n?' is-finished':''}" onclick="edit(${taskIndex.get(t)})">
+        <span class="event-group">${t.p>n?'✓ ':''}${esc(groups[t.g])} · ${esc(t.steps[n])}</span>
+        <span class="event-name">${esc(t.title)}</span></button>`).join('')}
       ${prep.length ? `<div class="month-prep" data-date="${date}">
         <button class="month-prep-toggle" aria-expanded="${open}" aria-controls="prep-${date}"
           aria-label="${name} 준비 시작 ${prep.length}건" onclick="toggleMonthPrep(this)">

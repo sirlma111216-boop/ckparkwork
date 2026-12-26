@@ -82,7 +82,7 @@ function combine(old, local, remote) {
   const next={}
   for (const k of new Set([...Object.keys(old),...Object.keys(local),...Object.keys(remote)])) {
     if(k==='tasks') next.tasks=Object.values(merge(byId(old.tasks),byId(local.tasks),byId(remote.tasks)))
-    else if(['progress','annual','rules','edits','completedOn'].includes(k)) next[k]=merge(old[k],local[k],remote[k])
+    else if(['progress','annual','rules','edits','completedOn','excel','xplan','xmatch'].includes(k)) next[k]=merge(old[k]||{},local[k]||{},remote[k]||{})
     else next[k]=choose(old[k],local[k],remote[k])
   }
   if(!validState(next))throw new Error('invalid')
@@ -150,12 +150,12 @@ window.save = function() {
 }
 
 async function refresh(){
-  if(saving||reading||dirty||$('modal').open||document.hidden)return
+  if(saving||reading||dirty||$('modal').open||document.hidden||window.excelBusy)return
   reading=true
   const v=version
   try{
     const result=await request('GET',{'X-Version':String(v)})
-    if(saving||dirty||$('modal').open||v!==version)return
+    if(saving||dirty||$('modal').open||window.excelBusy||v!==version)return
     if(result.version!==v)display(result)
     else {indicate('동기화 완료','ok');bar.hidden=true}
   } catch(e){

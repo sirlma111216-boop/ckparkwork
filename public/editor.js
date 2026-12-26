@@ -1,3 +1,4 @@
+$('modal').addEventListener('close',()=>{if(!$('modal').open)$('modal').replaceChildren()})
 function show(title,html){
  const dlg=$('modal')
  dlg.innerHTML='<div class="bar"><h2>'+title+'</h2><span class="grow"></span>'+btn('✕',"$('modal').close()")+'</div>'+html
@@ -7,8 +8,10 @@ function newFor(g){addOn(selected,g)}
 function addOn(d,g=-1){edit(-1,-1,d,g)}
 function edit(i=-1,r=-1,day=selected,site=group){
  const rule=r>=0,t=rule?rules()[r]:pool[i]||{raw:day,g:Math.max(site,0)},fresh=i<0&&!rule
+ if(t.checkKey)return ExcelDesk.review(t.checkKey)
  let p=t.p||0
  show(fresh?'새 업무':rule?'반복 규칙 수정':'업무 상세',`<form id="form">
+ ${t.sheetKeys?ExcelDesk.stageInfo(t):''}
  <label>업무명<input id="title" required maxlength="180" value="${esc(t.title)}"></label>
  <div class="bar"><label>업무 구분<select id="category">${[2,1,3,0].map(j=>'<option value="'+j+'" '+(j===t.g?'selected':'')+'>'+esc(groups[j])+'</option>').join('')}${fresh?'<option value="all">사업장별 3건으로 추가</option>':''}</select></label>
  ${rule?(t.daily?'매 영업일':'<label>'+(t.yearMonth?'매년 '+t.yearMonth+'월':'매월')+' 기준일 (31 = 말일)<input id="num" type="number" min="1" max="31" required value="'+t.n+'"></label>'):'<label>기준일<input type="date" min="1901-01-01" max="9998-12-31" required id="raw" value="'+esc(t.raw)+'"></label>'}</div>
@@ -19,6 +22,12 @@ function edit(i=-1,r=-1,day=selected,site=group){
  <label>메모<textarea id="note" rows="3" placeholder="준비 자료, 연락처, 다음에 할 일 등">${esc(t.note)}</textarea></label>
  <p>${rule?'전체 반복 규칙을 변경합니다.':fresh?'':'이 회차만 변경합니다.'}</p>
  <div class="bar">${fresh?'':'<button type="button" class="late" id="remove">삭제</button>'}<span class="grow"></span><button class="primary">저장</button></div></form>`)
+ if(t.type==='엑셀'){
+   $('category').disabled=true
+   $('approval').disabled=true
+   $('raw').disabled=true
+   $('remove').textContent='결재 일정 해제'
+ }
  function dates(){
    const raw=$('raw').value||day
    const rep=fresh?$('repeat').selectedIndex:t.type==='추가'?0:2
@@ -39,6 +48,11 @@ function edit(i=-1,r=-1,day=selected,site=group){
  timeline()
  if(!rule){$('approval').onchange=()=>{p=0;timeline()};$('raw').onchange=timeline;if(fresh)$('repeat').onchange=timeline}
  if(!fresh)$('remove').onclick=()=>{
+ if(t.type==='엑셀'){
+   if(!confirm('이달의 자동 결재 일정만 해제할까요? 등록한 자료와 확인 일정은 유지됩니다.'))return
+   db.xplan[t.sheetKeys[0]].due=''
+   save();return
+ }
  if(!confirm(rule?'모든 회차의 반복을 삭제할까요?':'이 업무를 삭제할까요?'))return
  if(rule){db.rules[t.id]={deleted:true};for(const key in db.edits)if(key.endsWith(':'+t.id))delete db.edits[key]}
  else if(t.type==='추가'){db.tasks=db.tasks.filter(x=>x.id!==t.id);delete db.edits[t.key];delete db.progress[t.key];delete db.completedOn[t.key]}

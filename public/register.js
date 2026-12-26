@@ -56,7 +56,8 @@ const ledger = (() => {
     const m = month(selected), last = +add(month(m, 1), -1).slice(8)
     const cards = [...(db.payments || [])].sort((a, b) => a.n - b.n).map(({n, title}) => {
       if (!Number.isInteger(n) || n < 1 || n > 31) return ''
-      const linked = pool.filter(t => t.type === '매월' && t.payment === n && t.raw.slice(0, 7) === m.slice(0, 7))
+      const linked = pool.filter(t => t.raw.slice(0, 7) === m.slice(0, 7) && (
+        t.type === '매월' && t.payment === n || t.sheetKeys && !t.payment && +t.raw.slice(8) === n))
       if (group >= 0 && !linked.some(matches)) return ''
       const raw = add(m, Math.min(n, last) - 1), day = before(raw)
       if (!find(title, md(day), n + '일', ...linked.map(t => t.title))) return ''

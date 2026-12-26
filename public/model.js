@@ -21,6 +21,8 @@ function schedule(center){
  function put(base){
  const t={...base,...db.edits[base.key]}
  if(t.deleted)return
+ if(base.type==='엑셀'&&base.sheetKeys) Object.assign(t,{g:base.g,raw:base.raw,a:true,sheetKeys:base.sheetKeys})
+ else {delete t.checkKey;delete t.sheetKeys}
  t.d=base.type==='추가'?t.raw:before(t.raw)
  t.steps=t.a?approvalSteps:['완료']
  t.days=stepDates(t.d,t.a)
@@ -39,6 +41,7 @@ function schedule(center){
  for(let d=m;d<=end;d=add(d,1))if(!off(d))routines.filter(x=>!x.raw||x.raw<=d).forEach(f=>put({...f,raw:d,key:d+':'+f.id,type:'매일'}))
  }
  db.tasks.filter(x=>!x.n&&!x.daily).forEach(t=>put({...t,key:t.id,type:'추가'}))
- for(const [key,t] of Object.entries(db.edits))if(t.raw&&!t.deleted&&!out.some(x=>x.key===key)&&!db.tasks.some(x=>x.id===key))put({...t,key,type:'수정'})
+ if(typeof SheetPlan!=='undefined')SheetPlan.attach(out,put,center)
+ for(const [key,t] of Object.entries(db.edits))if(!key.startsWith('xa:')&&t.raw&&!t.deleted&&!out.some(x=>x.key===key)&&!db.tasks.some(x=>x.id===key))put({...t,key,type:'수정'})
  return out.sort((a,b)=>a.next.localeCompare(b.next))
 }
