@@ -1,4 +1,5 @@
 import {validState} from './validate.js'
+import {upgrade} from './upgrade.js'
 
 const endpoint = '/api/workspace'
 const main = document.querySelector('main')
@@ -40,7 +41,7 @@ function gate(message) {
 function display(data) {
   if (!validState(data.data)) throw new Error('invalid state')
   version = data.version
-  base = data.data
+  base = upgrade(data.data)
   db = clone(base)
   render()
   main.hidden = false
@@ -81,7 +82,7 @@ function combine(old, local, remote) {
   const next={}
   for (const k of new Set([...Object.keys(old),...Object.keys(local),...Object.keys(remote)])) {
     if(k==='tasks') next.tasks=Object.values(merge(byId(old.tasks),byId(local.tasks),byId(remote.tasks)))
-    else if(['progress','annual','rules','edits'].includes(k)) next[k]=merge(old[k],local[k],remote[k])
+    else if(['progress','annual','rules','edits','completedOn'].includes(k)) next[k]=merge(old[k],local[k],remote[k])
     else next[k]=choose(old[k],local[k],remote[k])
   }
   if(!validState(next))throw new Error('invalid')
@@ -90,6 +91,7 @@ function combine(old, local, remote) {
 
 async function reconcile() {
   const latest=await request('GET')
+  latest.data=upgrade(latest.data)
   if($('modal').open) { setTimeout(flush,1000);return }
   try {
     const merged=combine(base,db,latest.data)
@@ -164,6 +166,7 @@ async function refresh(){
 }
 
 window.validBackup = validState
+window.upgradeBackup = upgrade
 window.localBackup = function() {
   const old=localStorage.getItem('haru1')
   if(!old||!JSON.parse(old).tasks?.length)return alert('이전 브라우저 기록이 없습니다.')

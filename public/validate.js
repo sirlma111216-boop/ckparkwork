@@ -17,6 +17,8 @@ export function validState(data) {
     (t.payment === undefined || number(t.payment,1,31)) &&
     (t.type === undefined || string(t.type))))
   return obj(data) && date(data.start) &&
+    (data.workflow===undefined || (data.workflow===2 &&
+      map(data.completedOn,list=>Array.isArray(list)&&list.length<=4&&list.every(x=>x===null||date(x))))) &&
     Array.isArray(data.tasks) && data.tasks.every(t => task(t) && string(t.id) && key(t.id) && (t.n || t.daily || date(t.raw))) &&
     new Set(data.tasks.map(t => t.id)).size === data.tasks.length &&
     map(data.edits,task) && map(data.rules,task) && map(data.progress,p => number(p,0,6)) &&

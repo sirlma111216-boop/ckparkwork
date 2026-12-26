@@ -6,8 +6,8 @@ function registerView() {
 
 const ledger = (() => {
   const sections = ['지급 준비표', '연간 업무', '확인 메모', '전체 업무']
-  const steps = ['엑셀·지출결의서 작성', '과장 결재 상신', '이사장 결재', '잔액 확인', '지급', '증빙']
-  const offsets = [5, 3, 2, 1, 0, 0]
+  const steps = approvalSteps
+  const offsets = approvalOffsets
   const paymentKey = n => 'pay:' + month(selected) + ':' + n
   const guideKey = i => 'guide:' + i
   const annualList = (m, i) => db.annual[m] ?? (annual[i] || '').split(/ · | \/ /).filter(Boolean)
@@ -43,7 +43,7 @@ const ledger = (() => {
       .sort((a, b) => a.d.localeCompare(b.d) || a.title.localeCompare(b.title, 'ko'))
     const done = result.filter(t => t.done).length
     return `<p>처리일 기준 · 총 ${result.length}건 중 ${done}건 완료</p>` + (result.map(t => {
-      const stage = t.done ? '완료' : md(t.next) + ' ' + t.steps[t.p]
+      const stage = t.done ? '완료' : md(t.next) + ' ' + (t.a?t.steps[t.p]:'처리 예정')
       return btn(`<span>${dayName(t.d)}</span><span>
         <small>${color(t.g)}${esc(groups[t.g])} · ${esc(t.type)}</small>
         <strong>${esc(t.title)}</strong></span>
@@ -74,7 +74,7 @@ const ledger = (() => {
       return `<section class="reg-box">
         <div class="bar">
           <strong class="grow">${esc(title)}</strong>
-          <span class="accent">${p}/6</span>
+          <span class="accent">${p}/${steps.length}</span>
           ${btn('수정', 'ledger.payment(' + n + ')')}
         </div>
         <small>매월 ${n === 31 ? '말일' : n + '일'} · 지급 ${dayName(day)}${raw !== day ? ' (원래 ' + md(raw) + ')' : ''}</small>

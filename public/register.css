@@ -19,7 +19,7 @@
 }
 .reg-timeline {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   margin-top: 12px;
 }
@@ -57,7 +57,7 @@
 }
 .reg-task span:last-child { text-align: right; font-size: 13px }
 @container (max-width: 750px) {
-  .reg-timeline { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .reg-timeline { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 @container (max-width: 450px) {
   .reg-tabs button { font-size: 12px; padding-inline: 1px }
