@@ -106,6 +106,7 @@ const SheetGuide=(()=>{
       <button type="button" data-go-account>${esc(addr)}로 이동</button>
       ${options.length?`<select aria-label="${esc(addr)} 계좌 선택"><option value="">계좌 선택</option>
         ${options.map(({label},i)=>`<option value="${i}">${esc(label)}</option>`).join('')}</select>
+        <input data-account-text aria-label="${esc(addr)} 계좌 직접 입력" maxlength="160" placeholder="계좌 직접 입력">
         <button type="button" data-apply-account disabled>계좌 적용</button>`:''}`
     const valid=()=>!v.g.working&&v.commit()&&box.isConnected&&assess(v)[0]?.addr===addr
     box.querySelector('[data-go-account]').onclick=()=>{
@@ -114,11 +115,13 @@ const SheetGuide=(()=>{
     }
     if(!options.length)return
     const picker=box.querySelector('select'),apply=box.querySelector('[data-apply-account]')
-    picker.onchange=()=>apply.disabled=picker.value===''
+    const custom=box.querySelector('[data-account-text]')
+    picker.onchange=()=>{custom.value='';apply.disabled=picker.value===''}
+    custom.oninput=()=>{picker.value='';apply.disabled=!custom.value.trim()}
     apply.onclick=()=>{
-      if(!valid()||!apply.isConnected||picker.value==='')return
+      if(!valid()||!apply.isConnected||picker.value===''&&!custom.value.trim())return
       try{
-        const {value}=options[Number(picker.value)]
+        const value=custom.value.trim()||options[Number(picker.value)].value
         const edit=v.parse(addr,value)
         v.go(addr)
         v.record([edit])

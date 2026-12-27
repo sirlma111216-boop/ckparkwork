@@ -11,6 +11,7 @@
 #sh-picker .eg-day{font-size:14px}
 #sh-picker .eg-day strong{color:#12674f}
 #sh-picker .eg-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;margin:12px 0}
+#sh-picker .eg-choice{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:9px 14px;align-items:end}
 #sh-picker .eg-fields label{display:grid;gap:5px;min-width:0;margin:0;font-size:13px;font-weight:650}
 #writer #sh-picker .eg-fields :is(input,select){width:100%;box-sizing:border-box;height:41px;font-weight:400;color:#132f2a;padding-inline:10px}
 #writer #sh-picker #eg-amount{font-variant-numeric:tabular-nums;text-align:right}

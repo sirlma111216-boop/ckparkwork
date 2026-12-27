@@ -67,13 +67,25 @@
       const slot=matches.sort((a,b)=>Number(!a.name)-Number(!b.name)||Number(a.hidden)-Number(b.hidden)||a.r-b.r)[0]
       if(slot)Object.assign(account,slot)
     }
-    const r=accounts.find(a=>a.r)?.r
+    const free=slots.filter(s=>!s.name).sort((a,b)=>Number(a.hidden)-Number(b.hidden)||a.r-b.r)[0]
+    const r=accounts.find(a=>a.r)?.r||free?.r
     const reason=!r?'선택할 수 있는 계좌에 빈 행이 없습니다. 원본 행 목록에서 기존 거래를 확인하세요. 새 행이 필요하면 Excel에서 해당 계좌의 합계 범위 안에 추가하세요.':''
-    return {site:true,isIncome,r,accounts,rows,anchor,reason}
+    return {site:true,isIncome,r,accounts,rows,anchor,reason,free}
+  }
+  function resolve(info,data){
+    const raw=trim(data.custom),key=info.site?bank(raw):clean(raw)
+    const selected=info.accounts.find(a=>a.tag===data.account)
+    if(!raw)return selected
+    const match=info.accounts.find(a=>a.tag===key||clean(a.label)===clean(raw))
+    if(match)return match
+    if(!key||/^(소계|합계|총계|예금계|가용현금)$/.test(key))return
+    if(info.site&&!info.free)return selected&&{...selected,alias:raw}
+    return {...info.free,tag:raw,custom:true}
   }
   function sitePlan(v,info,data,expected){
     if(info.reason)throw Error(info.reason)
-    const account=info.accounts.find(a=>a.tag===data.account),r=account?.r
+    const account=resolve(info,data),r=account?.r
+    if(!account)throw Error('계좌를 입력하세요. 독립된 빈 행이 없으면 실제 반영할 계좌를 목록에서 선택하세요.')
     if(!r||r!==expected)throw Error('선택한 계좌의 빈 행이 바뀌었습니다. 창을 닫고 다시 선택하세요.')
     const amount=money(data.amount),day=v.g.input.day,category=trim(data.category),detail=trim(data.detail)
     if(!amount)throw Error('금액은 1원 이상으로 입력하세요. 예) 41,500')
@@ -82,9 +94,10 @@
     const duplicate=info.rows.find(i=>{
       const at=c=>clean(v.field(c+i).value)
       const other=bank(v.field(info.anchor(i)).value)
-      return at('C')===day&&money(at('S'))===amount&&(!other||other===account.tag)&&at('G')===clean(category)&&at('K')===clean(detail)
+      return at('C')===day&&money(at('S'))===amount&&(!other||other===bank(account.tag))&&at('G')===clean(category)&&at('K')===clean(detail)
     })
     const values={C:day,G:category,K:detail,S:amount,W:trim(data.note)}
+    if(account.alias)values.W=['계좌명 '+account.alias,values.W].filter(Boolean).join(' · ')
     if(!account.name)values.A=account.tag
     const changes=Object.entries(values).filter(([,val])=>val!=='').map(([c,val])=>v.parse(c+r,String(val)))
     return {r,changes,duplicate}
@@ -129,7 +142,6 @@
       return true
     })
     const reason=value('D3')!==input.day?'작성일과 원본의 날짜가 다릅니다. 작성일을 먼저 확인하세요.':
-      !unique.length?'자금현황에서 구분할 수 있는 계좌를 찾지 못했습니다.':
       !generic?'합계 범위 안에 완전히 빈 행이 없습니다. 원본 행 목록에서 기존 항목을 확인하세요.':''
     return {accounts:unique,isIncome,r:generic?.r,rows:detail.rows,reason}
   }
@@ -138,12 +150,12 @@
     if(info?.site)return sitePlan(v,info,data,expected)
     if(!info||info.reason||info.r!==expected)throw Error(info?.reason||'입력할 행이 바뀌었습니다. 닫고 다시 선택하세요.')
     const {isIncome,r,accounts,rows}=info
-    const account=accounts.find(a=>a.tag===data.account)
-    if(!account)throw Error('원본 자금현황에서 거래한 계좌를 선택하세요.')
+    const account=resolve(info,data)
+    if(!account)throw Error('거래한 계좌를 선택하거나 직접 입력하세요.')
     const amount=money(data.amount)
     if(!amount)throw Error('금액은 1원 이상으로 입력하세요. 예) 41,500')
-    const kind=trim(data.kind),category=trim(data.category),detail=trim(data.detail),payee=trim(data.payee)
-    if(isIncome&&!kinds.includes(kind))throw Error('수입 내역을 선택하세요.')
+    const kind=trim(data.customKind)||trim(data.kind),category=trim(data.category),detail=trim(data.detail),payee=trim(data.payee)
+    if(isIncome&&!kind)throw Error('수입 내역을 선택하거나 직접 입력하세요.')
     if(!isIncome&&(!category||!payee||!detail))throw Error('계정과목, 업체명, 지출 내역을 입력하세요.')
     if(!isIncome&&/^(소계|합계|총계|예금대체|계좌간(?:이체|대체)|계좌대체)$/.test(clean(category)))
       throw Error('계좌 간 이동은 예금대체 항목에 입력하세요.')
@@ -151,7 +163,7 @@
       {A:account.tag,B:category,D:payee,E:detail,G:amount,H:trim(data.bank),J:trim(data.note)}
     const duplicate=rows.find(i=>{
       const at=c=>clean(v.field(c+i).value)
-      return money(at('G'))===amount&&(!at('A')||at('A').split('(')[0]===account.tag)&&
+      return money(at('G'))===amount&&(!at('A')||at('A')===clean(account.tag)||at('A').split('(')[0]===account.tag)&&
         [...(isIncome?'BD':'BDE')].every(c=>at(c)===clean(values[c]))
     })
     const changes=Object.entries(values).filter(([,val])=>val!=='').map(([col,val])=>v.parse(col+r,String(val)))
@@ -172,9 +184,10 @@
       <form id="eg-form" autocomplete="off">
         <p class="eg-day">${esc(day)} · ${business} 경리일보 <strong>${action} 1건</strong></p>
         <div class="eg-fields">
-          <label>${isIncome?'입금':'출금'} 계좌<select id="eg-account" required>
+          <div class="eg-choice"><label>${isIncome?'입금':'출금'} 계좌<select id="eg-account">
             <option value="">자금현황에서 선택</option>${accounts.map(a=>site&&!a.r?`<option disabled>${esc(a.label)} · 빈 행 없음</option>`:option(a.tag,a.label)).join('')}</select></label>
-          ${site?field('category','계정',isIncome?'예) 임대료':'예) 소모품비',true):isIncome?`<label>수입 내역<select id="eg-kind" required><option value="">종류 선택</option>${kinds.map(k=>option(k)).join('')}</select></label>`:
+            ${field('custom','계좌 직접 입력','목록에 없는 계좌명')}</div>
+          ${site?field('category','계정',isIncome?'예) 임대료':'예) 소모품비',true):isIncome?`<div class="eg-choice"><label>수입 내역<select id="eg-kind"><option value="">종류 선택</option>${kinds.map(k=>option(k)).join('')}</select></label>${field('customKind','수입 내역 직접 입력','목록에 없는 수입 내역')}</div>`:
             field('category','계정과목','예) 소모품비',true)+field('payee','업체명','예) 문구점',true)}
           <label>금액 (원)<input id="eg-amount" inputmode="numeric" maxlength="21" placeholder="${isIncome?'예) 41,500':'예) 3,200'}" required></label>
           ${site?field('detail','내역',isIncome?'예) 당월 임대료 입금':'예) 복사용지 구입',true):field('detail',isIncome?'세부 내역 (선택)':'지출 내역',isIncome?'예) 외래 진료비':'예) 복사용지 구입',!isIncome)}
@@ -208,21 +221,32 @@
     const form=$('eg-form'),alert=$('eg-error'),confirm=$('eg-confirm')
     const preview=()=>{
       const amount=money($('eg-amount').value)
-      const account=accounts.find(a=>a.tag===$('eg-account').value)
+      const custom=trim($('eg-custom').value)
+      const account=resolve(info,{account:$('eg-account').value,custom})
+      const hint=account?.custom?' · 새 계좌는 명세에 기록됩니다. 자금현황의 계좌별 합산을 확인하세요.':
+        account?.alias?' · 직접 입력한 계좌명은 비고에 저장됩니다.':''
       if(site){
+        if(custom&&!account&&!info.free){
+          $('eg-preview').textContent='독립된 빈 행이 없습니다. 실제 반영할 계좌를 목록에서 선택하면 입력한 계좌명은 비고에 기록됩니다.'
+          return
+        }
         const i=account?.r
         $('eg-preview').textContent=i?`원본 ${i}행 · 계좌 ${account.a} · 날짜 C${i} · 계정 G${i} · 내역 K${i} · 금액 S${i}`+
-          (amount?' ('+amount.toLocaleString('ko-KR')+'원)':'')+' · 자금현황 '+account.addr+' 확인':
+          (amount?' ('+amount.toLocaleString('ko-KR')+'원)':'')+(account.addr?' · 자금현황 '+account.addr+' 확인':'')+hint:
           '계좌를 선택하면 해당 계좌의 빈 행과 금액이 반영될 칸을 보여 드립니다.'
         return
       }
       const fields=isIncome?`수입 내역 B${r} · 세부 D${r}`:`계정과목 B${r} · 업체 D${r} · 내역 E${r}`
       $('eg-preview').textContent=`원본 ${r}행 · 계좌 A${r} · ${fields} · 금액 G${r}`+
-        (amount?' ('+amount.toLocaleString('ko-KR')+'원)':'')+(account?' · 자금현황 '+account.addr+' 확인':'')
+        (amount?' ('+amount.toLocaleString('ko-KR')+'원)':'')+(account?.addr?' · 자금현황 '+account.addr+' 확인':'')+hint
     }
     preview()
     form.oninput=e=>{
       if(e.target===confirm)return
+      if(e.target.id==='eg-custom')$('eg-account').value=''
+      if(e.target.id==='eg-account'&&(!site||info.free||resolve(info,{custom:$('eg-custom').value})))$('eg-custom').value=''
+      if(e.target.id==='eg-customKind')$('eg-kind').value=''
+      if(e.target.id==='eg-kind')$('eg-customKind').value=''
       confirm.checked=false
       $('eg-duplicate').hidden=alert.hidden=true
       preview()
@@ -239,8 +263,8 @@
       if(submitted||!panel.open)return
       try{
         if(v.g.working||v.g.needsRefresh||v.g.model.paper!==v.p)throw Error('원본을 다시 계산하는 중입니다. 잠시 뒤 다시 시도하세요.')
-        const data=Object.fromEntries(['account','kind','category','payee','detail','amount','note','bank'].map(k=>[k,$('eg-'+k)?.value]))
-        const result=plan(v,group,data,site?accounts.find(a=>a.tag===data.account)?.r:r)
+        const data=Object.fromEntries(['account','custom','kind','customKind','category','payee','detail','amount','note','bank'].map(k=>[k,$('eg-'+k)?.value]))
+        const result=plan(v,group,data,site?resolve(info,data)?.r:r)
         if(result.duplicate&&!confirm.checked){
           $('eg-duplicate').hidden=false
           throw Error(`${result.duplicate}행에 같은 내역과 금액이 있습니다. 추가할 거래인지 확인하세요.`)

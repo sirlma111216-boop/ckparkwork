@@ -49,6 +49,23 @@ run(async({p,width,writes,valid})=>{
   await open('ledger',ledger,'2026-12-22')
   await count('income','1건')
   await count('expense','1건')
+  for(const role of ['income','expense']){
+    await p.click('[data-role="'+role+'"]')
+    await p.selectOption('#eg-account','현금')
+    await p.fill('#eg-custom','테스트 계좌')
+    assert.equal(await p.inputValue('#eg-account'),'')
+    if(role==='income')await p.fill('#eg-customKind','신규수입')
+    else{
+      await p.fill('#eg-category','운송비')
+      await p.fill('#eg-payee','테스트')
+      await p.fill('#eg-detail','배송')
+    }
+    await p.fill('#eg-amount','123')
+    await p.click('#eg-submit')
+    await count(role,'2건')
+  }
+  const copy=(await written()).Sheets['12.22']
+  assert.deepEqual([copy.A22.v,copy.B22.v,copy.A31.v,copy.G31.v],['테스트 계좌','신규수입','테스트 계좌',123])
   await open('ledger',ledger)
   await count('income','0건')
   await count('expense','0건')

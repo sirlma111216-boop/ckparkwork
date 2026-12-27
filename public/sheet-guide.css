@@ -4,6 +4,7 @@
 #writer #sh-account :is(button,select){background:white;color:#723908;border:1px solid #c59054;border-radius:6px;padding:5px 8px;font:inherit;min-height:31px;max-width:45%}
 #writer #sh-account [data-apply-account]:enabled{background:#834609;color:white}
 #writer #sh-account button:disabled{opacity:.6}
+#writer #sh-account input{width:140px;max-width:100%;min-height:34px;padding:5px 8px;border:1px solid #c59054;border-radius:6px;background:white;color:#723908}
 #writer .sh-cell.sh-account-error{box-shadow:inset 0 0 0 2px #d47210;background:#ffefd2!important}
 @media(max-width:760px){#sh-account:not([hidden]){padding:5px 8px;gap:4px}#writer #sh-account :is(button,select){padding:4px 6px;max-width:38%;min-height:34px}}
 #writer #sh-help{padding:3px 9px;border:1px solid #b2d7cf;border-radius:6px;background:#eef8f5;color:#056253;white-space:nowrap;text-decoration:none}
