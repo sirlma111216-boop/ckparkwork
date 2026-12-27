@@ -275,6 +275,10 @@ function simulatedJournal(date,overrides={}){
   }),'!ref':'A1:J215'}
 }
 async function simulateInputs(ws,input,group=2){
+  const tab=ws.D3.v===serial(simulationDay)?'12.29':'12.28'
+  return simulateLedger(book({[tab]:ws}),tab,input,group,simulationDay)
+}
+async function simulateLedger(wb,tab,input,group,date,cleanMonth=false){
   let reply
   const ctx=vm.createContext({XLSX,TextDecoder,TextEncoder,Blob,DecompressionStream,Response,URL,postMessage:r=>{reply=r}})
   ctx.self=ctx
@@ -283,11 +287,10 @@ async function simulateInputs(ws,input,group=2){
   }
   ctx.importScripts('forms-worker.js','forms-grid.js')
   const grid=vm.runInContext('Object.create(FormGrid.prototype)',ctx)
-  const tab=ws.D3.v===serial(simulationDay)?'12.29':'12.28'
-  const file=new Blob([XLSX.write(book({[tab]:ws}),{type:'buffer',bookType:'xlsx'})])
-  const initial={file,g:group,day:simulationDay,code:'ledger',kind:'ledger',refs:[]}
-  Object.assign(grid,{input:{...initial,linkId:'test'},sheet:tab,edits:new Map(),request:async job=>{
-    await ctx.onmessage({data:{...job,sheet:tab,manual:[],edits:[...grid.edits.values()]}})
+  const file=new Blob([XLSX.write(wb,{type:'buffer',bookType:'xlsx'})])
+  const initial={file,g:group,day:date,code:'ledger',kind:'ledger',refs:[]}
+  Object.assign(grid,{input:{...initial,linkId:'test'},sheet:tab,cleanMonth,edits:new Map(),request:async job=>{
+    await ctx.onmessage({data:{...job,sheet:tab,manual:[],cleanMonth,edits:[...grid.edits.values()]}})
     assert.ok(reply.model,reply.error)
     return reply.model
   }})
@@ -340,4 +343,107 @@ test('계정이 비었거나 이름이 충돌하는 행은 위 행의 계정으�
   const movement=await simulateInputs(prev,{A42:'국민1',G42:100,A124:'국민1',G124:200})
   assert.deepEqual(movement.derived,{})
   assert.match(movement.model.issues.join(' '),/예금대체 내역/)
+})
+
+const businessMonth=(input={})=>({
+  ...sheet({
+    A5:'자금현황 2026년 11월 01일 ~ 2026년 11월 30일',
+    G6:'전일잔액',K6:'수입',O6:'지출',S6:'금일잔액',
+    A7:'현금',G7:10,S7:formula('G7+K7-O7',10),
+    A8:'국민은행',G8:30,K8:40,O8:3,S8:formula('G8+K8-O8',67),
+    A9:'총계',G9:40,K9:formula('SUM(K7:N8)',40),O9:formula('SUM(O7:R8)',3),S9:formula('SUM(S7:V8)',77),
+    A18:'수입내역',A20:'국민',C20:serial('2026-11-26'),G20:'지난 수입',K20:'이전 내역',S20:40,
+    S24:formula('SUM(S20:V23)',40),
+    A28:'지출내역',A30:'국민',C30:serial('2026-11-28'),G30:'과거 지출',S30:formula('2+1',3),
+    S34:formula('SUM(S30:V33)',3),...input
+  }),
+  '!merges':['A20:B22','A30:B32'].map(r=>XLSX.utils.decode_range(r))
+})
+const monthPair=(overrides={})=>book({'2026.11':businessMonth(),'2026.12':businessMonth({
+  C21:serial(simulationDay),G21:'당월 수입',S21:88000,...overrides
+})})
+test('월별 이월은 확인 전 과거 거래와 잔액을 보존하고 승인 후 당월 거래만 유지한다',async()=>{
+  for(const site of [1,3]){
+    const wb=monthPair(),tab='2026.12'
+    const unconfirmed=await simulateLedger(wb,tab,{},site,'2026-12-30')
+    assert.equal(unconfirmed.model.staleMonth.rows,2)
+    assert.ok(unconfirmed.model.staleMonth.clear.includes('S30'))
+    assert.equal(unconfirmed.model.resetMonth,undefined)
+    assert.deepEqual(unconfirmed.patch,{})
+    const confirmed=await simulateLedger(wb,tab,{},site,'2026-12-30',true)
+    const {patch,model}=confirmed
+    assert.equal(model.staleMonth,undefined)
+    assert.ok(model.resetMonth.includes('S30'))
+    assert.ok(!model.resetMonth.includes('S21'))
+    assert.equal(patch.S30,'')
+    assert.equal(patch.S21,undefined)
+    assert.equal(patch.K8,88000)
+    assert.equal(patch.O8,'')
+    assert.equal(patch.G8,67)
+    assert.equal(patch.G9,77)
+    assert.match(patch.A5,/2026년 12월 31일/)
+    assert.equal(model.formulaCache.S8,88067)
+    assert.equal(model.formulaCache.S24,88000)
+    assert.equal(model.formulaCache.S34,0)
+    const next=await simulateLedger(wb,tab,{S20:90000,S30:9999},site,'2026-12-30',true)
+    assert.equal(next.patch.S20,90000)
+    assert.equal(next.patch.S30,9999)
+    assert.equal(next.patch.C20,serial('2026-12-30'))
+    assert.equal(next.patch.C30,serial('2026-12-30'))
+    assert.equal(next.patch.K8,178000)
+    assert.equal(next.patch.O8,9999)
+    assert.equal(next.model.formulaCache.S8,168068)
+    assert.equal(wb.Sheets[tab].S30.f,'2+1')
+    assert.equal(wb.Sheets['2026.11'].S20.v,40)
+  }
+})
+test('수정된 전월 복제 행이나 금액이 다르면 과거 내역 정리를 허용하지 않는다',async()=>{
+  for(const changed of [{K20:'직접 수정'},{S20:100},{G8:9000},{K8:320},{S30:formula('O8',3)}]){
+    const out=await simulateLedger(monthPair(changed),'2026.12',{},3,'2026-12-30',true)
+    assert.equal(out.model.resetMonth,undefined)
+    assert.equal(out.model.staleMonth,undefined)
+    assert.deepEqual(out.patch,{})
+  }
+})
+const currentMonth=(overrides={})=>book({'2026.12':businessMonth({
+  A5:'자금현황 2026년 12월 01일 ~ 2026년 12월 31일',
+  C20:serial(simulationDay),C30:serial('2026-12-30'),...overrides
+})})
+test('월별 명세는 병합 계정 안에서만 합산하고 직접 입력과 불일치 금액은 보호한다',async()=>{
+  const enter=(input,overrides)=>simulateLedger(currentMonth(overrides),'2026.12',input,1,'2026-12-31')
+  const next=await enter({S21:900,S31:37})
+  assert.equal(next.patch.K8,940)
+  assert.equal(next.patch.O8,40)
+  assert.equal(next.model.formulaCache.S8,930)
+  assert.equal(next.patch.C21,serial('2026-12-31'))
+  assert.equal((await enter({S23:900})).patch.K8,undefined)
+  assert.equal((await enter({S21:900},{K8:15})).patch.K8,undefined)
+  assert.equal((await enter({S21:900,K8:125})).patch.K8,125)
+  assert.equal((await enter({S21:900,C21:'2027-01-04'})).patch.K8,undefined)
+  assert.equal((await enter({S21:900},{K8:formula('S20',40)})).patch.K8,undefined)
+})
+test('상가와 아키디컬의 1월 장부는 12월 마감액을 이월하고 이전 거래와 상수식을 제거한다',async()=>{
+  for(const site of [1,3]){
+    const out=await simulateLedger(currentMonth(),'2026.12',{S21:55000,S31:10000},site,'2027-01-04')
+    assert.equal(out.model.copyTo,'2027.01')
+    assert.equal(out.patch.G8,67)
+    assert.equal(out.patch.G9,77)
+    assert.match(out.patch.A5,/2027년 01월 01일 ~ 2027년 01월 31일/)
+    assert.equal(out.patch.C21,serial('2027-01-04'))
+    assert.equal(out.patch.S20,'')
+    assert.equal(out.patch.S30,'')
+    assert.equal(out.patch.K8,55000)
+    assert.equal(out.patch.O8,10000)
+    assert.equal(out.model.formulaCache.S8,45067)
+    assert.equal(out.model.formulaCache.S9,45077)
+  }
+})
+test('병원 12월 마감 후 다음 해 첫 업무일은 마지막 계정별 잔액을 사용한다',async()=>{
+  const ws=simulatedJournal('2026-12-31',{A42:'국민1',G42:465600,E12:465600,A146:'기업5',G146:23500,F7:23500})
+  const {model,patch}=await simulateLedger(book({'12.31':ws}),'12.31',{G42:10000,A146:'기업5',G146:1000},2,'2027-01-04')
+  assert.equal(model.copyTo,'01.04')
+  assert.equal(patch.D12,665600)
+  assert.equal(patch.D7,26500)
+  assert.equal(model.formulaCache.G12,675600)
+  assert.equal(model.formulaCache.G7,25500)
 })

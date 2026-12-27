@@ -49,7 +49,7 @@ class FlowSync {
   async makeMonth(){
     const src=this.template(),a=this.grid.auto
     if(!src||this.busy||a.running||this.creating)return
-    if(!confirm(src.path+'\n위 양식과 같은 폴더에 '+this.ym+' 수입지출내역을 새로 만들까요? 이전 달 거래는 복사하지 않습니다.'))return
+    if(!confirm(src.path+'\n연결 폴더에 '+this.ym+' 수입지출내역을 새로 만들까요? 연도별 폴더는 새 연도에 맞춰 만들고 이전 달 거래는 비웁니다.'))return
     this.creating=true
     this.message='월간 장부 준비 중…'
     this.paint()

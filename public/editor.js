@@ -68,6 +68,7 @@ function edit(i=-1,r=-1,day=selected,site=group){
  else{
  data.raw=$('raw').value
  const {d,keyDay,rep}=dates()
+ const completed=seoulDay()
  if(fresh){
  if(rep===1)data.daily=true
  if(rep===4)data.yearMonth=+data.raw.slice(5,7)
@@ -75,11 +76,11 @@ function edit(i=-1,r=-1,day=selected,site=group){
  for(const g of allSites?[2,1,3]:[data.g]){
    const id=crypto.randomUUID()
    db.tasks.push({...data,g,id})
-   stepProgress(rep?keyDay+':'+id:id,p)
+   stepProgress(rep?keyDay+':'+id:id,p,completed)
  }
  selected=d;mode=-1;group=-1
  }else{
-   db.edits[t.key]=data;stepProgress(t.key,p)
+   db.edits[t.key]=data;stepProgress(t.key,p,completed)
    if(data.raw!==t.raw)selected=d
    if(group!==data.g)group=-1
    if(p!==t.p||data.raw!==t.raw)mode=-1

@@ -9,7 +9,7 @@ class FormGrid {
       const timeout=setTimeout(()=>{this.worker.terminate();reject(Error('분석 시간이 초과됐습니다. 자료 선택 화면으로 돌아가 참고 장부를 줄여 주세요.'))},120000)
       this.worker.onmessage=({data})=>{if(data.token)return;clearTimeout(timeout);if(data.error)reject(Error(data.error));else resolve(data.model)}
       this.worker.onerror=()=>{clearTimeout(timeout);reject(Error('작성 도구를 불러오지 못했습니다. 화면을 새로고침하세요.'))}
-      this.worker.postMessage({...initial,preview:this.preview||'',sheet:this.sheet||'',manual:this.manual,ranges:this.view.rows.ranges,edits:Array.from(this.edits.values())})
+      this.worker.postMessage({...initial,preview:this.preview||'',sheet:this.sheet||'',cleanMonth:!!this.cleanMonth,manual:this.manual,ranges:this.view.rows.ranges,edits:Array.from(this.edits.values())})
     })
   }
   async open(input,draftId,draft,title){
@@ -17,6 +17,7 @@ class FormGrid {
     this.sheet=input.startSheet
     await this.view.rows.load()
     if(draft){
+      this.cleanMonth=!!draft.cleanMonth
       this.edits=new Map(draft.changes)
       this.sheet=draft.sheet
       this.manual=draft.manual
@@ -124,7 +125,7 @@ class FormGrid {
   }
   changes(m=this.model,edits=[...this.edits.values()]){
     if(m.derivedEdits?.length)edits=edits.concat(m.derivedEdits)
-    return {edits,sheet:m.sheet,copyTo:m.copyTo,formulaCache:m.formulaCache,clearOnCopy:m.clearOnCopy,rowVisibility:m.rowVisibility,formulaCaches:m.formulaCaches}
+    return {edits,sheet:m.sheet,copyTo:m.copyTo,formulaCache:m.formulaCache,clearOnCopy:m.clearOnCopy,resetMonth:this.cleanMonth?m.resetMonth:undefined,rowVisibility:m.rowVisibility,formulaCaches:m.formulaCaches}
   }
   paint(){
     this.view.remember()
@@ -144,6 +145,7 @@ class FormGrid {
       <button id="fs-close" aria-label="작성 닫기">닫기 ✕</button>
       </div>
       <div class="fs-inner fs-work${this.auto?' lk-work':''}">
+        ${m.staleMonth&&!this.cleanMonth&&!m.paper.preview?'<div class="period-warn" role="status"><span>전월과 같은 거래 '+m.staleMonth.rows+'행이 이번 달 장부에 남아 있습니다.</span><button type="button" id="fs-clean-month">전월 복사 내역 확인</button></div>':''}
         <div id="sh-host"></div>
         <div id="sh-support">
         ${this.recovery?'<p class="fs-tip">외부 변경 감지 · 임시 입력 사본입니다. 이 화면에서는 PC 원본에 쓰지 않습니다. 사본을 보관한 뒤 최신 장부와 대조하세요.</p>':''}
@@ -172,6 +174,20 @@ class FormGrid {
     const box=this.root.querySelector('.fs-issues')
     if(box)box.ontoggle=()=>this.issuesOpen=box.open
     $('fs-close').onclick=this.close
+    if($('fs-clean-month'))$('fs-clean-month').onclick=async()=>{
+      if(this.working||this.auto?.running||this.auto?.pending)return alert('입력한 내용을 저장한 뒤 다시 확인하세요.')
+      const {previous,rows,clear}=m.staleMonth
+      const lines=[...new Set(clear.map(a=>a.match(/\d+$/)?.[0]).filter(Boolean))].sort((a,b)=>a-b).join(', ')
+      if(!confirm(m.sheet+' 시트에서 '+previous+'와 일치하는 전월 거래 '+rows+'행을 비우고 잔액과 합계를 다시 계산할까요?\n행 번호 '+lines+'\n이번 달 입력과 전월 시트는 유지됩니다.'+(this.auto?' 저장 전 사본을 자동 보관합니다.':'')))return
+      this.cleanMonth=true
+      if(!await this.recalc()||!this.model.resetMonth?.length){
+        this.cleanMonth=false
+        return alert('현재 복제 내역을 확정하지 못했습니다. 원본과 날짜를 확인하세요.')
+      }
+      this.dirty=true
+      if(this.auto){this.auto.changed();await this.auto.flush(true)}
+      else this.status()
+    }
     $('fs-back').onclick=async()=>{
       if(this.auto){if(await this.auto.finish())this.back();return}
       if(!this.working&&(!this.dirty||confirm('저장하지 않은 변경을 버리고 자료를 다시 선택할까요?')))this.back()
@@ -179,7 +195,7 @@ class FormGrid {
     $('fs-sheet').onchange=e=>{
       const sheet=m.sheets[+e.target.value]
       const reset=m.copyTo||['ledger','report'].includes(this.input.code)
-      if(this.auto&&(this.auto.pending||this.auto.running||reset&&this.auto.written)){
+      if(this.cleanMonth||this.auto&&(this.auto.pending||this.auto.running||reset&&this.auto.written)){
         e.target.value=m.sheets.indexOf(m.sheet)
         return alert('저장 완료 후 위의 작성일·자료에서 날짜를 바꿔 주세요.')
       }
@@ -221,7 +237,7 @@ class FormGrid {
       this.root.querySelector('.fs-work').inert=true
       try{
         await SheetStore.commit([],[this.draftId])
-        this.edits.clear();this.manual=[];this.resetTable()
+        this.cleanMonth=false;this.edits.clear();this.manual=[];this.resetTable()
         this.model=await this.request();this.dirty=false;this.needsRefresh=false
         await this.prepareCopy();this.paint()
       }catch(err){alert('초기화하지 못했습니다. 다시 시도하세요.')}
@@ -266,7 +282,7 @@ class FormGrid {
     this.working=true
     this.root.querySelector('.fs-work').inert=true
     try{
-      await SheetStore.commit([[this.draftId,{...this.recovery,draft:true,changes:[...this.edits],sheet:this.sheet,manual:this.manual}]])
+      await SheetStore.commit([[this.draftId,{...this.recovery,draft:true,cleanMonth:!!this.cleanMonth,changes:[...this.edits],sheet:this.sheet,manual:this.manual}]])
       this.dirty=false
       $('fs-progress').textContent='이 기기에 임시 저장됨 · '+this.edits.size+'칸'
     }catch{alert('저장 공간을 확인하세요. 닫기 전에 엑셀 사본을 내려받아 주세요.')}

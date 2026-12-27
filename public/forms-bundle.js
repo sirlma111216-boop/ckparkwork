@@ -1,7 +1,7 @@
 // A package is built only from files checked in this dialog. No uploads or D1 writes.
 const ClosingDesk=(()=>{
   const {kinds}=SheetPlan
-  const modes={closing:'연간 결산',vat:'부가세',withholding:'원천세'}
+  const modes={closing:'연간 결산',month:'월마감',vat:'부가세',withholding:'원천세'}
   const root=()=>$('writer')
   const options=(pairs,v)=>pairs.map(([k,s])=>`<option value="${esc(k)}" ${String(k)===String(v)?'selected':''}>${esc(s)}</option>`).join('')
   const month=n=>String(Math.floor(n/12))+'-'+String(n%12+1).padStart(2,'0')
@@ -9,16 +9,21 @@ const ClosingDesk=(()=>{
   const valid=m=>/^[1-9]\d{3}-(0[1-9]|1[012])$/.test(m)
   let state
   function period(ym,code){
-    const step={closing:12,vat:3,withholding:1}[code]
+    const step={closing:12,month:1,vat:3,withholding:1}[code]
     const start=Math.floor(index(ym)/step)*step
     return {from:month(start),to:month(start+step-1)}
   }
-  function open(plan=''){
+  function open(plan='',periodMonth='',monthly=false){
     if(ExcelInbox.busy)return
     const p=plan&&SheetPlan.split(plan)
-    const code=p?.code==='withholding'?'withholding':p?.code==='sales'?'vat':'closing'
-    const ym=p?.ym||selected.slice(0,7)
-    const docs=ExcelLinks.sources()
+    const code=monthly?'month':p?.code==='withholding'?'withholding':p?.code==='sales'?'vat':'closing'
+    const ym=p?.ym||(valid(periodMonth)?periodMonth:selected.slice(0,7))
+    const docs=ExcelLinks.sources().map(r=>{
+      const stamps=ExcelLinks.rows.get(r.id)?.flowMonths
+      if(!stamps?.length)return r
+      const sorted=[...stamps].sort()
+      return {...r,ym:sorted.includes(ym)?ym:sorted.at(-1),stamps:sorted}
+    })
     state={code,g:p?.g||([2,1,3].includes(group)?group:2),ym,...period(ym,code),docs,extras:[],picked:new Set(),message:''}
     $('modal').close()
     root().oncancel=e=>{e.preventDefault();close()}
@@ -34,13 +39,13 @@ const ClosingDesk=(()=>{
     document.body.classList.remove('fs-writing')
     state=null
   }
-  const inPeriod=r=>r.ym>=state.from&&r.ym<=state.to
+  const inPeriod=r=>(r.stamps||[r.ym]).some(m=>m>=state.from&&m<=state.to)
   function checklist(picked){
     const {from,to,code,g}=state
     const periods=Array.from({length:index(to)-index(from)+1},(_,i)=>month(index(from)+i))
     return ClosingChecks.plans(g,from,to,code).map(row=>{
       const matches=picked.filter(r=>row.kinds.includes(r.k))
-      const missing=row.monthly?periods.filter(ym=>!matches.some(r=>r.ym===ym)):[]
+      const missing=row.monthly?periods.filter(ym=>!matches.some(r=>(r.stamps||[r.ym]).includes(ym))):[]
       return {...row,status:!matches.length?'미선택':missing.length?'누락 후보 '+missing.join(' · '):'선택 '+matches.length+'개',
         check:row.required&&(!matches.length||missing.length>0)}
     })
@@ -104,7 +109,7 @@ const ClosingDesk=(()=>{
       update()
     })
     root().querySelectorAll('[data-ck]').forEach(el=>el.onchange=()=>{rows[+el.dataset.ck].k=el.value;update()})
-    root().querySelectorAll('[data-ym]').forEach(el=>el.onchange=()=>{if(valid(el.value))rows[+el.dataset.ym].ym=el.value;update()})
+    root().querySelectorAll('[data-ym]').forEach(el=>el.onchange=()=>{if(valid(el.value))Object.assign(rows[+el.dataset.ym],{ym:el.value,stamps:undefined});update()})
     $('zip-add').onclick=()=>$('zip-input').click()
     $('zip-input').onchange=e=>add([...e.target.files])
     $('zip-inspect').onclick=()=>inspect(chosen)

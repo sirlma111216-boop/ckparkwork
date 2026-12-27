@@ -508,6 +508,166 @@
   }
 
 
+  const bankName=v=>clean(v).replace(/은행|[()]/g,'')
+  const monthPeriod=ym=>{
+    const [year,mo]=ym.split('-'),last=new Date(Date.UTC(+year,+mo,0)).getUTCDate()
+    return year+'년 '+mo+'월 01일 ~ '+year+'년 '+mo+'월 '+last+'일'
+  }
+  const monthTitle=(ws,ym)=>label(ws,'A5').replace(/\d{4}\s*년.+$/,monthPeriod(ym))
+  const monthNumber=v=>Number.isSafeInteger(v)?v:filled(v)?NaN:0
+  const cashFormula=c=>c?.f&&!c.F&&/^[\d()+\-*/., ]+$/.test(c.f)
+  const monthTab=name=>name.replace('.','-').replace(/-(\d)$/,'-0$1')
+  const monthName=n=>/^\d{4}[.-]\d\d?$/.test(n)
+  function monthLayout(s){
+    if(!s||s['!protect']||text(s,'K6')!=='수입'||text(s,'O6')!=='지출'||!/잔액/.test(text(s,'G6')))return
+    const end=rowOf(s,'A',/예금계|^총계/,8,18),blocks=totals(s,'S').filter(t=>t.first>=14)
+    if(!end||blocks.length!==2||blocks[1].first<=blocks[0].total)return
+    const accounts=range(7,end-1).filter(i=>text(s,'A'+i))
+    const tags=new Map()
+    for(const i of accounts){
+      const key=bankName(text(s,'A'+i))
+      if(!key||tags.has(key)||s['A'+i].f||s['A'+i].F)return
+      tags.set(key,i)
+    }
+    // The two monthly forms use actual vertical merges for account groups.
+    // A blank outside such a merge does not inherit a preceding bank.
+    const anchors=new Map()
+    for(const {s:start,e} of s['!merges']||[])if(start.c===0&&e.c<=1&&start.r!==e.r&&start.r>=13)
+      for(let i=start.r+1;i<=Math.min(e.r+1,350);i++)anchors.set(i,start.r+1)
+    return {end,blocks,accounts,tags,anchor:r=>'A'+(anchors.get(r)||r)}
+  }
+  function monthSource(ctx){
+    if(![1,3].includes(ctx.g)||ctx.siteConflict||ctx.legacy)return
+    const {wb,ym}=ctx
+    const find=key=>{
+      const found=wb.SheetNames.filter(n=>monthName(n)&&monthTab(n)===key)
+      return found.length===1&&!wb.Workbook?.Sheets?.[wb.SheetNames.indexOf(found[0])]?.Hidden?found[0]:''
+    }
+    const prior=new Date(Date.parse(ym+'-01')-86400000).toISOString().slice(0,7)
+    const sheet=find(ym),previous=find(prior)
+    if(!sheet||!previous)return
+    const s=wb.Sheets[sheet],p=wb.Sheets[previous],m=monthLayout(s),old=monthLayout(p)
+    if(!m||!old||m.end!==old.end||JSON.stringify(m.blocks)!==JSON.stringify(old.blocks)||
+      s.A5?.f||s.A5?.F||!/\d{4}\s*년.*월.*일/.test(label(s,'A5')))return
+    const same=a=>s[a]?.f===p[a]?.f&&s[a]?.F===p[a]?.F&&(s[a]?.v??'')===(p[a]?.v??'')
+    for(let r=7;r<m.blocks[0].first;r++)for(const c of 'AGKOS')if(!same(c+r))return
+    const clear=[],sums={K:new Map(),O:new Map()},balances=new Map()
+    let count=0,proof=0
+    for(const [idx,{first,last}] of m.blocks.entries()){
+      const side=idx?'O':'K'
+      let removed=0
+      for(let r=first;r<=last;r++){
+        const a=m.anchor(r),date=dateOf(s['C'+r]?.v,wb),amount=monthNumber(s['S'+r]?.v)
+        if(!same(a)||a!==old.anchor(r)||!Number.isSafeInteger(amount))return
+        if(!date&&amount===0)continue
+        if(!date||date.slice(0,7)>ym)return
+        if(date.startsWith(ym)){
+          if(amount===0)continue
+          const account=m.tags.get(bankName(text(s,a)))
+          if(!account||s['S'+r]?.f&&!cashFormula(s['S'+r]))return
+          sums[side].set(account,(sums[side].get(account)||0)+amount)
+          continue
+        }
+        const cells=Array.from('CGKSW',c=>c+r)
+        if(!cells.every(same))return
+        for(const addr of cells){
+          const c=s[addr]
+          if(c?.F||c?.f&&!(addr==='S'+r&&cashFormula(c))||c?.t==='e'||c?.t==='b'||c?.l)return
+          if(filled(c?.v)||c?.f)clear.push(addr)
+        }
+        if(date.startsWith(prior)&&amount)proof++
+        count++
+        removed+=amount
+      }
+      if(removed!==sum(m.accounts,r=>monthNumber(s[side+r]?.v)))return
+    }
+    if(!proof)return
+    for(const i of m.accounts){
+      const amount=monthNumber(p['G'+i]?.v)+monthNumber(p['K'+i]?.v)-monthNumber(p['O'+i]?.v)
+      if(!Number.isSafeInteger(amount)||filled(p['S'+i]?.v)&&p['S'+i].v!==amount)return
+      balances.set(i,amount)
+    }
+    const summary={rows:count,clear,period:ym,previous}
+    const patches=[]
+    function set(addr,raw){
+      const c=s[addr]
+      if((c?.v??'')===raw)return true
+      if(c?.f||c?.F||c?.l||['b','e'].includes(c?.t)||typeof raw==='number'&&!Number.isSafeInteger(raw))return false
+      patches.push({sheet,addr,raw,source:'자동 합계'})
+      return true
+    }
+    if(!set('A5',monthTitle(s,ym)))return
+    for(const [i,amount] of balances){
+      if((filled(s['G'+i]?.v)||amount)&&!set('G'+i,amount))return
+      for(const c of ['K','O'])if(!set(c+i,sums[c].get(i)??''))return
+    }
+    for(const i of [m.end,m.end+1]){
+      if(!s['S'+i]?.f||!filled(s['G'+i]?.v)||s['G'+i]?.f)continue
+      const deposit=i===m.end&&/예금계/.test(text(s,'A'+i))
+      if(!set('G'+i,sum(m.accounts.filter(r=>!deposit||r!==7),r=>balances.get(r))))return
+    }
+    return {summary,sheet,patches}
+  }
+  function monthAccounts(ctx,model,edits){
+    const result={edits:[],issues:[]}
+    const {sheet,copyTo}=model,ws=ctx.wb.Sheets[sheet],m=monthLayout(ws)
+    if(!m||ctx.siteConflict||!model.sections.length||monthTab(copyTo||sheet)!==ctx.ym||
+      ctx.wb.Workbook?.Sheets?.[ctx.wb.SheetNames.indexOf(sheet)]?.Hidden)return result
+    const changes=new Map(edits.filter(e=>e.sheet===sheet).map(e=>[e.addr,e]))
+    const cleared=new Set(copyTo?model.clearOnCopy:[])
+    const value=a=>changes.has(a)?changes.get(a).raw:cleared.has(a)?'':ws[a]?.v
+    const manual=a=>changes.get(a)?.source==='직접 입력'
+    if(m.accounts.some(i=>changes.has('A'+i)))return result
+    const serial=Date.parse(ctx.day)/86400000+25569-(ctx.wb.Workbook?.WBProps?.date1904?1462:0)
+    const canSet=a=>{
+      const c=ws[a],pos=XLSX.utils.decode_cell(a)
+      return !c?.f&&!c?.F&&!c?.l&&!['e','b'].includes(c?.t)&&(!ctx.legacy||c)&&
+        !ws['!cols']?.[pos.c]?.hidden&&!ws['!rows']?.[pos.r]?.hidden&&
+        !(ws['!merges']||[]).some(({s,e})=>s.r<=pos.r&&pos.r<=e.r&&s.c<=pos.c&&pos.c<=e.c&&(s.r!==pos.r||s.c!==pos.c))
+    }
+    for(const [idx,{first,last}] of m.blocks.entries()){
+      const side=idx?'O':'K',title=idx?'지출':'수입'
+      const changed=r=>manual('C'+r)||manual('S'+r)||manual(m.anchor(r))
+      const details=range(first,last)
+      if(!details.some(changed))continue
+      const before=new Map(),after=new Map(),touched=new Set(),patch=[]
+      let unsafe=false
+      for(const r of details){
+        const a=m.anchor(r),c='C'+r,v='S'+r
+        for(const prior of copyTo?[false]:[true,false]){
+          const read=prior?addr=>ws[addr]?.v:value,amount=read(v)
+          if(!filled(amount)||amount===0)continue
+          const k=m.tags.get(bankName(read(a)))
+          let when=dateOf(read(c),ctx.wb)
+          if(!prior&&k&&manual(v)&&!manual(c)&&!filled(read(c))&&(copyTo||!filled(ws[v]?.v))&&
+            !ws[c]?.f&&!ws[c]?.F&&(!ctx.legacy||ws[c])&&Number.isSafeInteger(amount)){
+            when=ctx.day
+            patch.push({sheet,addr:c,raw:serial,source:'자동 합계'})
+          }
+          if(!k||!when.startsWith(ctx.ym)||!Number.isSafeInteger(amount)||ws[a]?.f||ws[c]?.f||
+            ws[v]?.f&&!cashFormula(ws[v])||ws[v]?.F){
+            unsafe=true;break
+          }
+          if(changed(r))touched.add(k)
+          const sums=prior?before:after
+          sums.set(k,(sums.get(k)||0)+amount)
+        }
+      }
+      if(!unsafe)for(const i of touched){
+        const addr=side+i,entry=changes.get(addr),raw=after.get(i)??''
+        if(value(addr)===raw||!filled(value(addr))&&raw==='')continue
+        if(!canSet(addr)||entry&&entry.source!=='이전 자료 비움'||raw!==''&&!Number.isSafeInteger(raw)||
+          !copyTo&&monthNumber(value(addr))!==(before.get(i)||0)){
+          unsafe=true;break
+        }
+        patch.push({sheet,addr,raw,source:'자동 합계'})
+      }
+      if(unsafe)result.issues.push('계정별 '+title+' 합계를 유지했습니다. 거래일·계정과 기존 합계를 확인하세요.')
+      else result.edits.push(...patch)
+    }
+    return result
+  }
+
   function monthlyLedger(h) {
     const {s,field,fields,ym,day,prev,num,val,out}=h
     const openingEnd=rowOf(s,'A',/예금계|^총계/,8,18)
@@ -516,13 +676,11 @@
       out.issues.push('월별 경리일보의 계정·수입·지출 합계 위치가 다릅니다. 다른 시트를 선택하세요.')
       return
     }
-    const [year,mo]=ym.split('-'),end=new Date(Date.UTC(+year,+mo,0)).getUTCDate()
-    const title=label(s,'A5'), period=year+'년 '+mo+'월 01일 ~ '+year+'년 '+mo+'월 '+end+'일'
-    const newTitle=title.replace(/\d{4}\s*년.+$/,period)
+    const title=label(s,'A5'),newTitle=monthTitle(s,ym)
     fields('작성 기간',['항목','문구'],[['대상월',field('A5','text',newTitle!==title?newTitle:undefined,'대상월 실제 말일',false)]])
     if(newTitle!==String(val('A5')??'').trim())out.issues.push('기간 표기와 대상월을 확인하세요. 실제 말일로 제안합니다.')
     const accounts=range(7,openingEnd-1).filter(i=>text(s,'A'+i))
-    const bankKey=v=>clean(v).replace(/은행|[()]/g,'')
+    const bankKey=bankName
     const accountNames=new Set(accounts.map(i=>bankKey(text(s,'A'+i))))
     const totalsByAccount={}
     const old=[]
@@ -582,6 +740,7 @@
   // Reconcile explicit transaction/account pairs in the hospital daily
   // journal. Never carry a bank code down a column or allocate a transfer.
   function accountEdits(ctx,model,edits){
+    if([1,3].includes(ctx.g))return monthAccounts(ctx,model,edits)
     const result={edits:[],issues:[]}
     const {sheet,copyTo,rowGroups}=model,s=ctx.wb.Sheets[sheet]
     if(ctx.g!==2||ctx.siteConflict||!model.sections.length||!rowGroups?.length||!s||s['!protect']||
@@ -661,5 +820,6 @@
   }
   self.FormDrivers.ledger=ctx=>driver(ctx,false)
   self.FormDrivers.ledger.accounts=accountEdits
+  self.FormDrivers.ledger.monthSource=monthSource
   self.FormDrivers.report=ctx=>driver(ctx,true)
 })()

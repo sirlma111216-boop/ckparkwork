@@ -2,17 +2,18 @@ let groups=['공통','업무 A','업무 B','업무 C'],annual=Array(12).fill('')
 const date=d=>new Date(d+'T00:00:00Z'),iso=t=>new Date(t).toISOString().slice(0,10),add=(d,n)=>iso(+date(d)+86400000*n),dow=d=>date(d).getUTCDay(),month=(d,n=0)=>iso(Date.UTC(+d.slice(0,4),+d.slice(5,7)-1+n,1)),md=d=>+d.slice(5,7)+'/'+ +d.slice(8)
 let db={edits:{},tasks:[],progress:{},off:[],rules:{},annual:{},work:[]}
 function off(d){return [0,6].includes(dow(d))||(!db.work.includes(d)&&holidays[d])||db.off.includes(d)}
+function holidayName(d){return db.off.includes(d)?'휴무':db.work.includes(d)?'':holidays[d]||''}
 function before(d,n=0){while(off(d)||n>0){if(!off(d))n--;d=add(d,-1)}return d}
 const approvalSteps=['엑셀·지출결의서 작성 및 잔액·자료 확인','과장 결재','이사장 결재','처리 및 증빙 서류철']
 const approvalOffsets=[5,3,2,0]
 function stepDates(d,approval){
  return (approval?approvalOffsets:[0]).map(n=>n?before(d,n):d)
 }
-function stepProgress(key,p){
+function stepProgress(key,p,completed=today){
  const dates=db.completedOn[key]||[]
  const old=db.progress[key]||0
  // Keep old progress without inventing dates for work done before this update.
- db.completedOn[key]=Array.from({length:p},(_,i)=>i<old?(dates[i]||null):today)
+ db.completedOn[key]=Array.from({length:p},(_,i)=>i<old?(dates[i]||null):completed)
  db.progress[key]=p
 }
 function nextBusinessDay(d){while(off(d))d=add(d,1);return d}

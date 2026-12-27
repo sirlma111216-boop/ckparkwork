@@ -141,6 +141,7 @@ self.onmessage=async({data:job})=>{
     }catch{postMessage({token:job.token,error:true})}
     return
   }
+  let unmodified
   try{
     if(job.file){
       const {code,day,g,kind}=job
@@ -154,10 +155,33 @@ self.onmessage=async({data:job})=>{
       }
       current={...primary,code,wb,kind,day,ym:day.slice(0,7),g,sources,siteConflict:job.siteConflict}
     }
+    // A confirmed rollover uses a clean local baseline for every generation.
+    // The immutable workbook stays available for reset and revalidation.
+    const stale=current.code==='ledger'&&FormDrivers.ledger.monthSource(current)
+    const rollover=stale&&(!job.sheet||job.sheet===stale.sheet)?stale:null
+    const clean=rollover&&job.cleanMonth===true
+    const restored=[]
+    if(clean){
+      const {summary,sheet,patches}=rollover
+      unmodified=current.wb
+      const ws={...unmodified.Sheets[sheet]}
+      const explicit=new Set(job.edits.filter(e=>e.sheet===sheet).map(e=>e.addr))
+      for(const addr of summary.clear){
+        const cell=ws[addr]={...ws[addr],t:'z'}
+        for(const k of ['f','v','w','r','h'])delete cell[k]
+        if(!explicit.has(addr))restored.push({sheet,addr,raw:'',source:'이전 자료 비움'})
+      }
+      for(const e of patches){
+        const {addr,raw}=e
+        ws[addr]={...ws[addr],v:raw,t:typeof raw==='number'?'n':raw?'s':'z',w:undefined}
+        if(!explicit.has(addr))restored.push(e)
+      }
+      current.wb={...unmodified,Sheets:{...unmodified.Sheets,[sheet]:ws}}
+    }
     const derivedEdits=current.siteConflict?[]:RelCash.subtotals({wb:current.wb,k:current.kind},job.edits)
     if(derivedEdits.length)job.edits=job.edits.concat(derivedEdits)
     let model=render(job)
-    if(current.code==='ledger'&&job.edits.length){
+    if(current.code==='ledger'&&job.edits.length&&(!rollover||clean)){
       const accounts=FormDrivers.ledger.accounts(current,model,job.edits)
       if(accounts.edits.length){
         job.edits=job.edits.concat(accounts.edits)
@@ -171,6 +195,17 @@ self.onmessage=async({data:job})=>{
       model.notes.push(current.code==='ledger'
         ?'명세에 직접 표시된 계정별로 상단 자금 현황 '+derivedEdits.length+'칸을 합산했습니다.'
         :'수정한 수납 내역의 기존 합계가 일치하여 합계 '+derivedEdits.length+'칸도 함께 계산했습니다.')
+    }
+    if(rollover&&model.sheet===rollover.sheet&&!model.copyTo&&model.sections.length){
+      if(clean){
+        model.resetMonth=rollover.summary.clear
+        const active=new Set(derivedEdits.map(e=>e.addr))
+        model.derivedEdits=restored.filter(e=>!active.has(e.addr)).concat(derivedEdits)
+        model.notes.unshift('직전 월과 일치한 과거 거래를 정리하고 당월 거래와 전월 잔액을 반영했습니다.')
+      }else{
+        model.staleMonth=rollover.summary
+        model.issues.unshift('직전 월 시트와 일치하는 과거 거래가 남아 있습니다. 정리 전에 이월액과 거래일을 확인하세요.')
+      }
     }
     model.paper=await SheetModel.project(current,model,job)
     if(current.pictures?.length){
@@ -229,5 +264,5 @@ self.onmessage=async({data:job})=>{
       error.message==='format'?'Excel에서 열리는 XLS·XLSX·XLSM 양식을 확인하세요.':
       '양식을 분석하지 못했습니다. 대상 파일의 종류와 시트를 확인한 뒤 참고 자료를 줄여 다시 시도하세요.'
     postMessage({error:message})
-  }
+  }finally{if(unmodified)current.wb=unmodified}
 }

@@ -30,7 +30,7 @@ const FormStudio=(()=>{
   let session
   function panel(){
     return `<section class="xl-box fs-launch"><div class="bar"><h3 class="grow">양식 작성 · 검산</h3><small>연결된 장부는 PC에 자동 저장</small></div>
-    <div class="fs-choices">${['fees','ledger','report','care','card','payroll','transfer','pension','tax'].map(k=>`<button onclick="FormStudio.open('${k}')"><strong>${specs[k].title}</strong><small>${specs[k].hint}</small></button>`).join('')}<button class="fs-package" onclick="ClosingDesk.open()"><strong>회계법인 제출자료</strong><small>결산·부가세·원천세 묶음</small></button></div></section>`
+    <div class="fs-choices">${['fees','ledger','report','care','card','payroll','transfer','pension','tax'].map(k=>`<button onclick="FormStudio.open('${k}')"><strong>${specs[k].title}</strong><small>${specs[k].hint}</small></button>`).join('')}<button id="period-open" onclick="PeriodDesk.open()"><strong>월마감 · 연마감</strong><small>장부 대조와 다음 달 이월</small></button><button class="fs-package" onclick="ClosingDesk.open()"><strong>회계법인 제출자료</strong><small>결산·부가세·원천세 묶음</small></button></div></section>`
   }
   function link(r){
     if(ExcelLinks.rows.has(r.id))return btn('바로 작성',`ExcelLinks.launch('${r.id}',true)`,'xl-outline')

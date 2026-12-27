@@ -16,6 +16,64 @@ async function read(file,preview) {
   if(!wb.SheetNames.length)throw Error('empty')
   return {wb,bytes}
 }
+// Inspect all visible template headers, not the first (often copied) sheet.
+// The full amounts and subtotal checks run separately in the period action.
+function flowMonths(wb,kind,g){
+  const clean=v=>String(v??'').normalize('NFKC').replace(/\s+/g,'')
+  const pad=n=>String(n).padStart(2,'0')
+  const period=v=>{
+    const m=clean(v).match(/(?:^|\D)((?:19|20|21)\d\d)[년./-](1[012]|0?[1-9])(?!\d)/)
+    return m?m[1]+'-'+pad(m[2]):''
+  }
+  function dateOf(v){
+    if(typeof v==='number'||/^\d{5,6}$/.test(v)){
+      if(!(+v>=1&&+v<100000))return ''
+      const days=Math.floor(+v)+(wb.Workbook?.WBProps?.date1904?1462:0)
+      return new Date((days-25569)*86400000).toISOString().slice(0,10)
+    }
+    const m=clean(v).match(/^((?:19|20|21)\d\d)[년./-](\d\d?)[월./-](\d\d?)(?:일|\.)?(?:\([월화수목금토일]\))?$/)
+    if(!m)return ''
+    const d=m[1]+'-'+pad(m[2])+'-'+pad(m[3])
+    return Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d?d:''
+  }
+  const stamps=new Set()
+  for(const [i,title] of wb.SheetNames.entries()){
+    const s=wb.Sheets[title],name=clean(title)
+    if(!s||wb.Workbook?.Sheets?.[i]?.Hidden||/테스트|예시|샘플|견본|연습|test|sample/i.test(name))continue
+    const at=a=>clean(s[a]?.v)
+    if(kind==='monthly'){
+      if(at('A5')!=='입금일')continue
+      const dates=new Set([name,at('A1'),at('A2')].map(period).filter(Boolean))
+      if(dates.size===1)stamps.add([...dates][0])
+    }else if(kind==='ledger'&&(g===1||g===3)){
+      if(!/^((?:19|20|21)\d\d)[년./-](1[012]|0?[1-9])월?$/.test(name)||
+         !at('G6').includes('잔액')||at('K6')!=='수입'||at('O6')!=='지출')continue
+      const ym=period(name),caption=period(at('A2'))
+      if(!caption||caption===ym)stamps.add(ym)
+    }else if(g===2){
+      const report=kind==='report'
+      if(report?!/일일.*보고|총무과일보/.test(at('B2')):at('E4')!=='수입'||at('F4')!=='지출')continue
+      const d=dateOf(s[report?'E5':'D3']?.v)
+      if(!d)continue
+      const n=name.match(/^(?:(\d{4})[년.-])?(\d\d?)[월.-](\d\d?)일?$/)
+      if(n&&((n[1]&&n[1]!==d.slice(0,4))||pad(n[2])+'-'+pad(n[3])!==d.slice(5)))continue
+      stamps.add(d)
+    }
+  }
+  // Ignore an isolated sheet from another year. Keep an actual December /
+  // January transition even if only one day of the new year has been entered.
+  const years=new Map(),months=new Set()
+  for(const d of stamps){
+    const year=+d.slice(0,4)
+    years.set(year,(years.get(year)||0)+1)
+    months.add(d.slice(0,7))
+  }
+  return [...months].filter(ym=>{
+    const y=+ym.slice(0,4)
+    return years.size===1||years.get(y)>1||
+      ym.endsWith('-01')&&months.has((y-1)+'-12')||ym.endsWith('-12')&&months.has((y+1)+'-01')
+  }).sort()
+}
 async function scan({file,ym,path}){
   const {wb,bytes}=await read(file,true)
   const digest=await crypto.subtle.digest('SHA-256',bytes)
@@ -27,20 +85,7 @@ async function scan({file,ym,path}){
       meta.relations={links:[],keys:[],limited:true}
     }
   }
-  // Old summary files without a month in the filename otherwise appear in
-  // every current month. Keep only real periods from the deposit template.
-  if(meta.kind==='monthly'){
-    const months=new Set()
-    for(const name of wb.SheetNames){
-      const s=wb.Sheets[name]
-      if(String(s?.A5?.v).replace(/\s/g,'')!=='입금일')continue
-      for(const title of [name,s.A1?.v,s.A2?.v]){
-        const d=String(title).replace(/\s/g,'').match(/(?:^|\D)((?:19|20|21)\d\d)[년./-](1[012]|0?[1-9])(?!\d)/)
-        if(d)months.add(d[1]+'-'+d[2].padStart(2,'0'))
-      }
-    }
-    meta.flowMonths=[...months]
-  }
+  if(['monthly','ledger','report'].includes(meta.kind))meta.flowMonths=flowMonths(wb,meta.kind,meta.g)
   return {...meta,hash,sheets:wb.SheetNames.length}
 }
 async function match({files,ym}){
@@ -69,6 +114,11 @@ async function match({files,ym}){
 }
 self.onmessage=async e=>{
   try {
+    if(e.data.action==='period'){
+      importScripts('flow-audit.js')
+      const {wb}=await read(e.data.file,false)
+      return self.postMessage({data:FlowAudit.inspect(wb,e.data.kind,e.data.g)})
+    }
     if(e.data.action==='closing'){
       importScripts('forms-closing.js')
       const {wb}=await read(e.data.file,false)

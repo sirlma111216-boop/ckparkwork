@@ -188,6 +188,7 @@ async function exchangeChecks(expected,updates){
 
 async function refresh(){
   if(saving||reading||dirty||$('modal').open||$('writer').open||document.hidden||window.excelBusy)return
+  if(rollCalendarDay()&&version)render()
   reading=true
   const v=version
   try{

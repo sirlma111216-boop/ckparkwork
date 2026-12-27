@@ -55,7 +55,7 @@ class FormAutoSave {
   }
   async store(){
     const g=this.grid,v=this.version
-    const snap={linked:true,draft:true,changes:[...g.edits],sheet:g.sheet,manual:g.manual,
+    const snap={linked:true,draft:true,cleanMonth:!!g.cleanMonth,changes:[...g.edits],sheet:g.sheet,manual:g.manual,
       original:g.input.file,expected:this.expected,day:g.input.day}
     let checkpoint=false
     try{
@@ -78,7 +78,7 @@ class FormAutoSave {
         }
       }
       const values=snap.changes.map(([,item])=>item)
-      const blob=values.length||model.copyTo?await FormExport.create(snap.original,g.changes(model,values)):snap.original
+      const blob=values.length||model.copyTo||model.derivedEdits?.length||model.resetMonth?.length?await FormExport.create(snap.original,g.changes(model,values)):snap.original
       if(v!==this.version)return false
       const next=await ExcelLinks.write(g.input.linkId,this.expected,blob,snap.day,g.input.refIds)
       this.expected=next.hash

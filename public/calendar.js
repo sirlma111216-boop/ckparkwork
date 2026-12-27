@@ -36,7 +36,7 @@ function monthlyCalendar(d) {
   const starts = new Map(), approvals = new Map()
   for (const task of items) {
     if (!task.a || !task.days?.length) continue
-    if (task.sheetKeys) for (const step of [1,2]) {
+    for (const step of [1,2]) {
       const when=task.days[step]
       if (!approvals.has(when)) approvals.set(when,[])
       approvals.get(when).push([task,step])
@@ -69,7 +69,7 @@ function monthlyCalendar(d) {
   let grid='', index='', hasPrep=false, anyOpen=false
   for(let date=add(first,-dow(first));date<end || dow(date);date=add(date,1)) {
     const outside = date<first || date>=end
-    const holiday = db.off.includes(date) ? '휴무' : db.work.includes(date) ? '' : holidays[date]
+    const holiday = holidayName(date)
     const day = +date.slice(8), name = dayName(date)
     const state = [off(date)?'is-off':'',date===today?'is-today':'',date===d?'is-chosen':''].join(' ')
     if(outside) {

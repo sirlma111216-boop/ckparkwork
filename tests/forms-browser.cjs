@@ -27,8 +27,20 @@ async function download(p,selector){
 }
 run(async({p,file,width,writes,add,valid})=>{
   await p.locator('.fs-choices button').first().waitFor()
-  assert.equal(await p.locator('.fs-choices button').count(),10)
+  assert.equal(await p.locator('.fs-choices button').count(),11)
   const viewport=async()=>assert.ok(await p.evaluate(()=>$('writer').scrollWidth<=$('writer').clientWidth+1))
+  await p.click('#period-open')
+  await p.waitForSelector('#period-save:enabled')
+  await viewport()
+  assert.equal(await p.locator('.period-line').count(),3)
+  assert.equal(await p.locator('#period-create').count(),0)
+  await p.click('#period-year')
+  await p.waitForSelector('#period-save:enabled')
+  assert.equal(await p.locator('.period-line').count(),36)
+  await p.click('#period-save')
+  await p.waitForFunction(()=>$('period-log').textContent.includes('저장됨'))
+  await p.keyboard.press('Escape')
+  await p.waitForSelector('#writer',{state:'hidden'})
   for(let i=0;i<9;i++){
     await p.locator('.fs-choices button').nth(i).click()
     await viewport()

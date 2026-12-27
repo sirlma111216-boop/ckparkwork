@@ -11,7 +11,7 @@ function dayPicker(d) {
   }
   let days = ''
   for (let x = add(first, -dow(first)); x < next || dow(x); x = add(x, 1)) {
-    const holiday = db.off.includes(x) ? '휴무' : db.work.includes(x) ? '' : holidays[x]
+    const holiday = holidayName(x)
     const label = x + ' ' + week[dow(x)] + '요일' + (holiday ? ' ' + holiday : '') +
       (marks.has(x) ? ' 완료 기록 있음' : '')
     const classes = [x < first || x >= next ? 'outside' : '', off(x) ? 'off' : '',

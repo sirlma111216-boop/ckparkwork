@@ -124,7 +124,7 @@ const ExcelLinks=(()=>{
     try{
       const file=await r.handle.getFile()
       if(!force&&r.checked&&(r.relations||r.error)&&r.at===file.lastModified&&r.size===file.size&&(!r.error||r.skip&&r.problemCode)&&
-        (r.k!=='monthly'||r.flowMonths||r.fixed||r.skip))return false
+        (!['monthly','ledger','report'].includes(r.k)||r.flowMonths||r.skip))return false
       Object.assign(r,stamp(file),{skip:false})
       if(file.size>33554432)throw Object.assign(Error('32MB 초과 · Excel에서 확인'),{code:'large'})
       if(/\.xlsb$/i.test(file.name))throw Object.assign(Error('XLSB · XLSX로 저장 후 연결'),{code:'binary'})
@@ -261,22 +261,34 @@ const ExcelLinks=(()=>{
     if(blob.size>33554432)throw Error('작성본이 32MB를 초과해 자동 저장을 중단했습니다. 사본을 내려받아 확인하세요.')
     const next=await ExcelDisk.write({handle:r.handle,dir:r.dir,id,expected,blob})
     Object.assign(r,stamp(next.file),{hash:next.hash,lastEdit:Date.now(),lastDay:day,changed:false,fixed:true,refs,checked:true,error:''})
+    if(['ledger','report'].includes(r.k)&&day&&!r.flowMonths?.includes(day.slice(0,7))){
+      // Refresh from worksheet dates, never infer a period from an editor selection.
+      try{r.flowMonths=(await SheetStore.run({action:'scan',file:next.file,path:r.path,ym:r.ym})).flowMonths}catch{r.flowMonths=undefined}
+    }
     await update([r])
     return next
   }
-  async function newMonth(template,ym){
-    const {dir,path,rootName,id}=template
-    if(!dir||!rootName||indexing||!/^\d{4}-(?:0[1-9]|1[012])$/.test(ym))throw Error('폴더 분류를 마친 뒤 월간 장부를 확인하세요.')
-    const name='병원 수입지출내역('+ym.replace('-','.')+').xlsx'
+  function newMonth(template,ym){
+    if(template.g!==2||template.k!=='monthly')throw Error('병원 월간 양식을 확인하세요.')
+    return newPeriod(template,ym+'-01')
+  }
+  async function newPeriod(template,day){
+    const {rootName,id,g,k,hash}=template,ym=day.slice(0,7)
+    if(!template.dir||!rootName||indexing||!/^\d{4}-(?:0[1-9]|1[012])-\d\d$/.test(day)||iso(date(day))!==day)
+      throw Error('폴더 분류를 마친 뒤 작성일을 확인하세요.')
+    const name=NextBooks.name(g,k,ym)
     return navigator.locks.request('ckpark-new-month-'+ym,async()=>{
       const src=await read(id)
-      if(src.g!==2||src.k!=='monthly'||src.rootName!==rootName||src.dir!==dir)throw Error('월간 양식 연결을 확인하세요.')
-      const blob=await MonthTemplate.create(src.file,ym)
-      const file=new File([blob],name),dest=path.slice(0,path.lastIndexOf('/')+1)+name
+      if(src.g!==g||src.k!==k||src.hash!==hash||src.rootName!==rootName||src.dir!==template.dir)throw Error('기준 장부가 바뀌었습니다. 다시 대조하세요.')
+      const valid=()=>!indexing&&rows.get(id)===template&&alive(template)&&template.hash===hash&&
+        ![...rows.values()].some(r=>alive(r)&&r.g===g&&r.k===k&&NextBooks.belongs(r,ym))
+      if(!valid())throw Error('같은 달 장부 또는 폴더 변경을 확인하세요.')
+      const blob=await NextBooks.create(src,day)
+      const {dir,prefix}=await NextBooks.folder(src,ym)
+      const file=new File([blob],name),dest=[...prefix,name].join('/')
       const info=await SheetStore.run({action:'scan',file,path:dest,ym})
-      if(info.kind!=='monthly'||info.g!==2||!info.flowMonths?.includes(ym))throw Error('새 장부의 사업장과 귀속월을 확인할 수 없습니다.')
-      if(indexing||rows.get(id)!==template||[...rows.values()].some(r=>alive(r)&&r.g===2&&r.k==='monthly'&&(r.flowMonths?.includes(ym)||r.ym===ym&&!r.flowMonths)))
-        throw Error('같은 달 장부 또는 폴더 변경을 확인하세요.')
+      if(info.kind!==k||info.g!==g||!info.flowMonths?.includes(ym))throw Error('새 장부의 사업장과 귀속월을 확인할 수 없습니다.')
+      if(!valid()||(await ExcelDisk.snapshot(src.handle)).hash!==hash)throw Error('기준 장부가 바뀌었습니다. 다시 대조하세요.')
       const exists=Error('같은 이름의 파일이 있습니다. 폴더를 새로고침하세요.')
       try{await dir.getFileHandle(name);throw exists}catch(e){if(e.name!=='NotFoundError')throw e}
       const handle=await dir.getFileHandle(name,{create:true})
@@ -414,13 +426,17 @@ const ExcelLinks=(()=>{
     const list=docs().filter(r=>(group<0||r.g===group)&&(r.pinned||['ledger','report'].includes(r.k)||rows.get(r.id).lastEdit))
     const seen=new Set()
     const selectedMonth=selected.slice(0,7)
-    const top=list.sort((a,b)=>Number(b.pinned)-Number(a.pinned)||Number(b.ym===selectedMonth)-Number(a.ym===selectedMonth)||b.at-a.at)
+    const match=r=>NextBooks.belongs(rows.get(r.id),selectedMonth)
+    const available=new Set(list.filter(match).map(r=>r.g+r.k))
+    const top=list.sort((a,b)=>Number(match(b))-Number(match(a))||Number(b.pinned)-Number(a.pinned)||b.at-a.at)
       .filter(r=>{
         const k=r.g+r.k
-        if(!r.pinned&&(seen.has(k)||(!rows.get(r.id).lastEdit&&r.ym!==selectedMonth)))return false
+        const periods=rows.get(r.id).flowMonths
+        if(!match(r)&&(available.has(k)||periods?.length&&!periods.some(m=>m.slice(0,4)===selectedMonth.slice(0,4))))return false
+        if(!r.pinned&&(seen.has(k)||(!rows.get(r.id).lastEdit&&!match(r))))return false
         seen.add(k);return true
       }).slice(0,Math.max(5,list.filter(r=>r.pinned).length))
-    return `<div id="xl-live-day">${top.length?`<div class="xl-alert"><b>연결 장부 · 바로 작성</b>${top.map(r=>`<button title="${esc(r.path)}" onclick="ExcelLinks.launch('${r.id}',true)">${r.pinned?'★ ':''}${esc(groups[r.g])} · ${esc(r.name)} ›</button>`).join('')}</div>`:''}</div>`
+    return `<div id="xl-live-day">${top.length||list.length?`<div class="xl-alert"><b>연결 장부 · 바로 작성</b>${top.map(r=>`<button title="${esc(r.path)}" onclick="ExcelLinks.launch('${r.id}',true)">${r.pinned?'★ ':''}${esc(groups[r.g])} · ${esc(r.name)} ›</button>`).join('')}<button class="period-launch" onclick="PeriodDesk.open(+selected.slice(8)<=7?month(selected,-1).slice(0,7):selected.slice(0,7))">${+selected.slice(8)<=7?'전월 마감 · 새 장부':'월마감 · 연마감'} ›</button></div>`:''}</div>`
   }
   async function clear(){
     generation++;indexing=false
@@ -453,5 +469,5 @@ const ExcelLinks=(()=>{
     window.addEventListener('focus',sync)
     document.addEventListener('visibilitychange',sync)
   }
-  return {rows,docs,sources,indexFolder,unlinkFolder,importFiles,pick,describe,problem,problems,retryErrors,connectedPath,read,write,newMonth,openPath,launch,details,detach,panel,search,dayPanel,clear,start,refresh,pin,workerPool,get notice(){return notice}}
+  return {rows,docs,sources,indexFolder,unlinkFolder,importFiles,pick,describe,problem,problems,retryErrors,connectedPath,read,write,newMonth,newPeriod,openPath,launch,details,detach,panel,search,dayPanel,clear,start,refresh,pin,workerPool,get notice(){return notice}}
 })()

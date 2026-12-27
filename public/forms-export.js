@@ -88,7 +88,7 @@ const FormExport=(()=>{
     }
   }
   function resetTransactions(doc,addresses){
-    // Only invoked for the newly cloned worksheet. All cell styles stay put.
+    // New worksheets and verified, user-approved carry-over corrections only.
     editable(doc)
     const clear=new Set(addresses)
     for(const c of tag(doc,'c')){
@@ -195,7 +195,148 @@ const FormExport=(()=>{
     sheetList.push({name:dst,node,path:dest,rel})
     return doc
   }
-  async function create(file,{edits=[],sheet,copyTo,formulaCache,formulaCaches=[],clearOnCopy,rowVisibility=[]}){
+  // Rebuild an independent annual ledger from the edited worksheet only.
+  // No archive entries, names, macros or relationships are copied wholesale.
+  async function singleSheet(pkg,book,list,plan,source){
+    const {sheet,copyTo,edits=[]}=plan
+    const main='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    const rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    const p='http://schemas.openxmlformats.org/package/2006/'
+    const check=x=>{if(!x)throw Error('독립 시트로 분리할 수 없는 양식입니다. 원본과 셀 참조를 확인하세요.')}
+    check(source.documentElement.namespaceURI===main)
+    const index=list.findIndex(t=>t.name===sheet),local=String(index)
+    const quote=n=>"'"+n.replaceAll("'","''")+"'!"
+    const areas=tag(book,'definedName').filter(n=>get(n,'localSheetId')===local&&get(n,'name')==='_xlnm.Print_Area')
+    check(areas.length<=1)
+    let area='',inside=()=>true
+    if(areas.length){
+      const expr=areas[0].textContent.trim()
+      const prefix=[quote(sheet),sheet+'!'].find(v=>expr.startsWith(v))
+      check(prefix)
+      area=expr.slice(prefix.length)
+      const bounds=area.replaceAll('$','').split(':')
+      check(bounds.length===2&&bounds.every(coord)&&colNum(bounds[0])<=colNum(bounds[1])&&number(bounds[0])<=number(bounds[1]))
+      inside=a=>colNum(a)>=colNum(bounds[0])&&colNum(a)<=colNum(bounds[1])&&number(a)>=number(bounds[0])&&number(a)<=number(bounds[1])
+      // Old notes outside the printed form are not part of the new year.
+      check(edits.every(e=>!e.raw||inside(e.addr)))
+    }
+    const shared='xl/sharedStrings.xml'
+    const strings=pkg.entries.has(shared)?tag(parse(await pkg.text(shared)),'si'):[]
+    const doc=parse('<worksheet xmlns="'+main+'"/>')
+    const allowed={
+      sheetPr:'',tabColor:'rgb indexed theme tint',outlinePr:'summaryBelow summaryRight',pageSetUpPr:'fitToPage autoPageBreaks',
+      dimension:'ref',sheetViews:'',sheetView:'showGridLines showZeros view zoomScale zoomScaleNormal zoomScalePageLayoutView zoomScaleSheetLayoutView',
+      pane:'xSplit ySplit topLeftCell activePane state',sheetFormatPr:'baseColWidth defaultColWidth defaultRowHeight customHeight zeroHeight outlineLevelRow outlineLevelCol',
+      cols:'',col:'min max width style hidden bestFit customWidth outlineLevel collapsed',sheetData:'',
+      row:'r s customFormat ht customHeight hidden outlineLevel collapsed thickTop thickBot',c:'r s t',
+      mergeCells:'count',mergeCell:'ref',printOptions:'horizontalCentered verticalCentered headings gridLines gridLinesSet',
+      pageMargins:'left right top bottom header footer',pageSetup:'paperSize scale fitToHeight fitToWidth orientation firstPageNumber useFirstPageNumber pageOrder blackAndWhite horizontalDpi verticalDpi',
+      rowBreaks:'count manualBreakCount',colBreaks:'count manualBreakCount',brk:'id min max man'
+    }
+    const copied=new Set(),masters=new Set(),dependents=new Set()
+    function inline(c,si){
+      check(si)
+      c.setAttribute('t','inlineStr')
+      const item=element(c,'is')
+      c.appendChild(item)
+      for(const child of si.children){
+        if(!['t','r'].includes(child.localName)||child.namespaceURI!==main)continue
+        item.appendChild(doc.importNode(child,true))
+      }
+    }
+    function contents(c,original){
+      const addr=get(c,'r'),type=get(c,'t')
+      check(coord(addr)&&number(addr)===+get(c.parentNode,'r')&&!copied.has(addr))
+      copied.add(addr)
+      if(!inside(addr)){c.removeAttribute('t');return}
+      const v=one(original,'v'),f=one(original,'f')
+      if(f){
+        const expr=f.textContent.trim()
+        if(expr.includes('!')||expr.includes('[')){
+          // Two ancillary notes in the monthly forms point backwards.
+          // Keep their numeric snapshot, never the link to last year's file.
+          if(/^\d{4}\.\d\d$/.test(copyTo)&&['W16','AE10'].includes(addr)){
+            c.removeAttribute('t')
+            if((!type||type==='n')&&v?.textContent.trim()&&Number.isFinite(+v.textContent))
+              c.appendChild(element(c,'v')).textContent=v.textContent
+            return
+          }
+          throw Error(addr+' 수식은 다른 시트 또는 파일을 참조합니다. 새 장부를 만들지 않았습니다.')
+        }
+        const kind=get(f,'t'),id=get(f,'si')
+        check(['','normal','shared'].includes(kind))
+        if(kind==='shared'){
+          check(/^\d+$/.test(id))
+          if(expr){check(!masters.has(id));masters.add(id)}
+          else dependents.add(id)
+        }else check(expr)
+        // Only local arithmetic and SUM are used by these ledgers. Do not
+        // leave references to a removed defined name or off-page note.
+        const rest=expr.toUpperCase().replace(/\$/g,'').replace(/SUM(?=\s*\()/g,'').replace(/[A-Z]{1,3}[1-9]\d*/g,a=>{
+          check(coord(a)&&inside(a))
+          return ''
+        })
+        if(!/^[\d\s()+\-*/.,:]*$/.test(rest))throw Error(addr+' 수식을 별도 파일에서 계산할 수 없습니다.')
+        const node=element(c,'f')
+        if(kind==='shared')for(const k of ['t','si','ref'])if(f.hasAttribute(k))node.setAttribute(k,get(f,k))
+        c.appendChild(node).textContent=expr
+      }
+      if(type==='s'){
+        check(!f&&v&&/^\d+$/.test(v.textContent))
+        inline(c,strings[+v.textContent])
+      }else if(type==='inlineStr'){
+        check(!f)
+        inline(c,one(original,'is'))
+      }else if(v)c.appendChild(element(c,'v')).textContent=v.textContent
+    }
+    function copy(parent,original){
+      for(const child of original.children){
+        const key=child.localName
+        if(child.namespaceURI!==main||!Object.hasOwn(allowed,key))continue
+        const node=parent.appendChild(element(parent,key))
+        for(const k of allowed[key].split(' '))if(k&&child.hasAttribute(k))node.setAttribute(k,get(child,k))
+        if(key==='sheetView'){node.setAttribute('workbookViewId','0');node.setAttribute('tabSelected','1')}
+        if(key==='c')contents(node,child)
+        else copy(node,child)
+      }
+    }
+    copy(doc.documentElement,source.documentElement)
+    check(copied.size&&[...dependents].every(id=>masters.has(id)))
+    const result=parse('<workbook xmlns="'+main+'" xmlns:r="'+rel+'"/>'),root=result.documentElement
+    const old=one(book,'workbookPr')
+    if(old&&['true','1'].includes(get(old,'date1904')))root.appendChild(element(root,'workbookPr',{date1904:'1'}))
+    const sheets=root.appendChild(element(root,'sheets'))
+    const tab=sheets.appendChild(element(sheets,'sheet',{name:copyTo,sheetId:'1'}))
+    tab.setAttributeNS(rel,'r:id','rId1')
+    if(area){
+      const names=root.appendChild(element(root,'definedNames'))
+      names.appendChild(element(names,'definedName',{name:'_xlnm.Print_Area',localSheetId:'0'})).textContent=quote(copyTo)+area
+    }
+    root.appendChild(element(root,'calcPr',{fullCalcOnLoad:'1',forceFullCalc:'1',calcMode:'auto'}))
+    const parts=[['workbook.xml','officeDocument','spreadsheetml.sheet.main'],['worksheets/sheet1.xml','worksheet','spreadsheetml.worksheet']]
+    const data={'xl/workbook.xml':xml(result),'xl/worksheets/sheet1.xml':xml(doc)}
+    for(const item of [['styles.xml','styles','spreadsheetml.styles'],['theme/theme1.xml','theme','theme']]){
+      const path='xl/'+item[0]
+      if(!pkg.entries.has(path))continue
+      const content=await pkg.text(path)
+      check(!/<!DOCTYPE/i.test(content))
+      parts.push(item)
+      data[path]=content
+    }
+    const links=ids=>`<Relationships xmlns="${p}relationships">${ids.map(i=>`<Relationship Id="rId${i}" Type="${rel}/${parts[i][1]}" Target="${i?'':'xl/'}${parts[i][0]}"/>`).join('')}</Relationships>`
+    data['_rels/.rels']=links([0])
+    data['xl/_rels/workbook.xml.rels']=links(parts.map((_,i)=>i).slice(1))
+    data['[Content_Types].xml']=`<Types xmlns="${p}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${parts.map(([path,,mime])=>`<Override PartName="/xl/${path}" ContentType="application/vnd.openxmlformats-officedocument.${mime}+xml"/>`).join('')}</Types>`
+    pkg.entries.clear()
+    for(const [path,content] of Object.entries(data))await pkg.write(path,content)
+    return pkg.blob('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  }
+  async function create(file,plan){
+    const {edits=[],sheet,copyTo,formulaCache,formulaCaches=[],clearOnCopy,resetMonth,rowVisibility=[]}=plan
+    const standalone=plan.standalone===true
+    if(standalone&&(!copyTo||!/^\d{2,4}\.\d{2}(?:\.\d{2})?$/.test(copyTo)||!/\.xlsx$/i.test(file.name)||
+        !Array.isArray(clearOnCopy)||edits.some(e=>e.sheet!==sheet)))throw Error('새 날짜 시트를 만들기 위한 원본 양식을 확인하세요.')
+    if(resetMonth?.length&&(copyTo||!/\.xlsx$/i.test(file.name)||!/^\d{4}[.\-]\d\d?$/.test(sheet)))throw Error('해당 월 시트를 확인하세요.')
     if(/\.xls$/i.test(file.name))return new Promise((resolve,reject)=>{
       const worker=new Worker('forms-xls.js')
       const timer=setTimeout(()=>finish(),60000)
@@ -221,7 +362,13 @@ const FormExport=(()=>{
     const changed=new Map()
     if(copyTo){
       if(clearOnCopy&&edits.some(e=>e.sheet!==sheet))throw Error('복제할 날짜 시트의 입력만 적용할 수 있습니다.')
-      const doc=await copySheet(pkg,book,rels,types,list,sheet,copyTo)
+      let doc
+      if(standalone){
+        const info=list.find(t=>t.name===sheet)
+        if(!info||!['','visible'].includes(get(info.node,'state'))||!/\/worksheet$/.test(get(info.rel,'Type'))||
+          ['1','true'].includes(one(book,'workbookProtection')?.getAttribute('lockStructure')))throw Error('원본 시트와 통합 문서 보호 설정을 확인하세요.')
+        doc=parse(await pkg.text(info.path))
+      }else doc=await copySheet(pkg,book,rels,types,list,sheet,copyTo)
       resetTransactions(doc,clearOnCopy||[])
       changed.set(copyTo,doc)
     }
@@ -235,6 +382,7 @@ const FormExport=(()=>{
       changed.set(name,doc)
       return doc
     }
+    if(resetMonth?.length)resetTransactions(await editDoc(sheet),resetMonth)
     for(const item of edits)setValue(await editDoc(target(item.sheet)),item)
     const plans=new Map()
     for(const item of rowVisibility){
@@ -256,6 +404,7 @@ const FormExport=(()=>{
       else if(item.external===true)cacheTotals(await editDoc(name),item.values)
     }
     if(formulaCache&&changed.has(active))cacheTotals(changed.get(active),formulaCache)
+    if(standalone)return singleSheet(pkg,book,list,plan,changed.get(active))
     const index=list.findIndex(t=>t.name===active&&!['hidden','veryHidden'].includes(get(t.node,'state')))
     if(index>=0){
       const v=one(book,'workbookView')

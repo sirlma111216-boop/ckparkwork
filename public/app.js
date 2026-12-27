@@ -1,6 +1,16 @@
 const $=id=>document.getElementById(id),esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;').replaceAll('>','&gt;')
-const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'})
+const seoulDay=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'})
+let today=seoulDay()
 let selected=today,view=0,group=-1,items=[],pool=[],mode=-1
+// A workstation can stay open overnight. Follow today only on a calendar
+// already showing it, leaving historical views and workbook dates intact.
+function rollCalendarDay(){
+ const day=seoulDay()
+ if(today===day)return false
+ if(view<=2&&selected===today){selected=day;mode=-1}
+ today=day
+ return true
+}
 const pages=['오늘 실행','주간','월간','결재 관리','반복 업무','업무 대장','엑셀 자료']
 function go(d){selected=d;mode=-1;render()}
 function page(i){view=i;go(selected);window.scrollTo(0,0)}
@@ -30,7 +40,7 @@ function row(t){
  const i=pool.indexOf(t),late=!t.done&&t.next<today
  return `<div class="row ${t.done?'done':''}"><button aria-label="${esc(t.title)} ${t.a?'단계 보기':t.done?'완료 취소':'완료'}" class="check" onclick="advance(${i})">${t.done?'✓':t.p?'−':''}</button><button class="detail" onclick="edit(${i})"><small>${color(t.g)}${esc(groups[t.g])} · ${esc(t.type)} · 처리 ${md(t.d)}${t.raw!==t.d?' (원래 '+md(t.raw)+')':''}</small><strong>${esc(t.title)}</strong>${t.sheetKeys?'<small class="xl-warn">'+esc(SheetPlan.summary(t))+'</small>':''}${t.a?'<progress max="'+t.steps.length+'" value="'+t.p+'"></progress>':''}${t.note?'<small class="memo">'+esc(t.note)+'</small>':''}<small class="${late?'late':'accent'}">${t.done?((db.completedOn[t.key]?.[t.p-1]?md(db.completedOn[t.key][t.p-1])+' ':'')+'완료'):(late?'지연 · ':'')+md(t.next)+' '+(t.a?t.steps[t.p]:'처리 예정')+(t.a?' · '+t.p+'/'+t.steps.length:'')}</small></button>${btn('›','edit('+i+')','wide')}</div>`
 }
-function advance(i){let t=pool[i];if(t.a||t.checkKey)return edit(i);stepProgress(t.key,+!t.done);save()}
+function advance(i){let t=pool[i];if(t.a||t.checkKey)return edit(i);stepProgress(t.key,+!t.done,seoulDay());save()}
 const empty='<p>해당 업무가 없습니다.</p>'
 function block(name,list){return '<h3>'+name+' <em>'+list.length+'</em></h3>'+(list.map(row).join('')||empty)}
 const expandedStages=new Set()
@@ -73,7 +83,7 @@ function render(){
  else if(view===1){
  for(let i=0;i<7;i++){
  const day=add(start,i)
- html+='<details '+(day===d?'open':'')+'><summary>'+dayName(day)+' '+esc(holidays[day]||'')+' · 처리 '+due(day).length+'건 · 준비 '+active(day).filter(t=>t.d>day).length+'건</summary>'+btn('이 날짜 선택',"go('"+day+"')")+btn('＋ 업무 추가',"addOn('"+day+"',group)",'accent')+block('처리',due(day))+block('준비 기간',active(day).filter(t=>t.d>day))+'</details>'
+ html+='<details '+(day===d?'open':'')+'><summary>'+dayName(day)+' '+esc(holidayName(day))+' · 처리 '+due(day).length+'건 · 준비 '+active(day).filter(t=>t.d>day).length+'건</summary>'+btn('이 날짜 선택',"go('"+day+"')")+btn('＋ 업무 추가',"addOn('"+day+"',group)",'accent')+block('처리',due(day))+block('준비 기간',active(day).filter(t=>t.d>day))+'</details>'
  }
  }else if(view===2){
  html=monthlyCalendar(d)
@@ -87,7 +97,7 @@ function render(){
  $('board').innerHTML=(view===1||view===2?ExcelDesk.reminders(d):'')+html
  const yearTasks=db.annual[m]??annual[+m.slice(5,7)-1].split(/ · | \/ /).filter(Boolean)
  const annualBox='<h3>이달의 연간 업무</h3>'+yearTasks.map((v,i)=>'<div class="bar">'+btn(db.progress[m+i]?'✓':'',"toggleYear("+i+")",'check')+btn(esc(v),'annualEdit('+i+')',db.progress[m+i]?'strike':'')+'</div>').join('')+btn('＋ 항목 추가','annualEdit(-1)','accent')
- const holiday=db.off.includes(d)?'휴무':db.work.includes(d)?'':holidays[d]
+ const holiday=holidayName(d)
  const dayTitle=dayName(d)+(holiday?' · '+esc(holiday):'')
  const agenda=block(dayTitle+' 처리',due(d))+block('준비 중',active(d).filter(t=>t.d>d))
  $('side').innerHTML=(view===1?'<div class="agenda">'+agenda+'</div>':'')+'<h3>앞으로 7일</h3><p>미완료 단계별 예정 건수</p>'+forecast(add(d,1),7)+annualBox

@@ -1,0 +1,51 @@
+.period-panel{padding:0 clamp(12px,2.7vw,38px) 38px;color:#203550;font-size:14px;line-height:1.6}
+.period-panel header,.period-tools,.period-save,.period-links,.period-next,.period-warn{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.period-panel header,.period-next,.period-warn{justify-content:space-between}
+.period-panel header{position:sticky;top:0;z-index:2;background:#f5f7fb;padding:18px 0 12px}
+.period-panel small,.period-panel p,.period-save{color:#506481;font-size:13px}
+.period-panel h2{font-size:23px}
+.period-panel [aria-pressed=true],.period-panel button.primary,.xl-alert .period-launch{background:#116960;color:white;border-color:#116960}
+#period-package{margin-left:auto}
+#period-status,.period-feedback,.period-warn{background:#e2f3ef;border-radius:10px;color:#145c57;padding:11px 15px;font-weight:650;white-space:pre-line}
+.period-warn{background:#fff5dc;color:#77521d;margin:8px 0}
+.period-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.period-cards article,.period-panel section,.period-panel details{border:1px solid #dae3ed;background:white;border-radius:12px;padding:16px}
+.period-cards article{border-top:3px solid #3863ae}
+.period-cards article:nth-child(2){border-top-color:#b07a22}
+.period-cards article:nth-child(3){border-top-color:#8054ae}
+.period-cards small{float:right}
+.period-cards article>div{display:flex;justify-content:space-between;flex-wrap:wrap;margin-top:5px}
+.period-cards article>div:last-child,.period-next{border-top:1px solid #e6ebf4;padding-top:8px}
+.period-cards,.period-head,.period-line{font-variant-numeric:tabular-nums}
+.period-panel section,.period-save{margin-top:18px}
+.period-panel details{margin:5px 0;padding:9px 14px}
+.period-head,.period-line summary{display:grid;align-items:center;gap:10px;grid-template-columns:1.2fr repeat(3,1fr) 80px;text-align:right}
+.period-head{margin-top:16px;padding:4px 15px;font-size:13px;color:#4f6382}
+.period-panel summary{cursor:pointer}
+.period-line summary b,.period-head b{text-align:left}
+.period-line summary b:before{content:'› ';color:#147269}
+.period-line[open] summary b:before{content:'⌄ '}
+.period-line>div{margin:9px 0 3px;padding:12px;background:#f5f7fb;border-radius:8px}
+.period-line em{font-style:normal;color:#10675d;font-weight:700}
+.period-line .warn{color:#a04119}
+.period-panel ul{margin:4px 0;padding-left:20px}
+.period-links button,.period-next strong{font-size:13px}
+.period-links{margin-top:8px}
+.period-next{padding:9px 0}
+#period-create{margin-top:12px}
+@media(max-width:850px){
+.period-cards{grid-template-columns:1fr;gap:6px}
+.period-cards article{padding:8px 12px}
+.period-cards article>div{margin-top:0}
+.period-head{display:none}
+.period-line summary{grid-template-columns:1fr auto;gap:4px}
+.period-line summary em{grid-area:1/2}
+.period-line summary span{grid-column:1/3}
+.period-line summary span:before{float:left;color:#506481}
+.period-line summary span:nth-child(2):before{content:'수입'}
+.period-line summary span:nth-child(3):before{content:'지출'}
+.period-line summary span:nth-child(4):before{content:'마감 잔액'}
+#period-package{margin-left:0}
+.period-panel header{padding:9px 0}
+.period-panel h2{font-size:19px}
+.period-panel button{font-size:13px}
