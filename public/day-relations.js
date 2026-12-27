@@ -129,6 +129,10 @@ const DayRelations=(()=>{
       const peers=fees.filter(t=>t.ym===r.ym&&t.k!==r.k&&pathOf(t)===pathOf(r))
       if(peers.length!==1){flag(r,name(r),peers.length?'같은 달 상대 양식이 여러 개입니다.':'같은 폴더에 해당 월의 짝이 되는 양식이 없습니다.');continue}
       if(r.k==='feeTotal'){
+        if(fees.some(t=>t!==r&&t.ym===r.ym&&t.k===r.k&&pathOf(t)===pathOf(r))){
+          flag(r,name(r),'같은 폴더에 해당 월의 총괄표가 여러 개입니다. 청구에 사용할 한 쌍을 확인하세요.')
+          continue
+        }
         const job=task(r)
         job.peer=peers[0];job.fee=true
         anchors.add(r.id);anchors.add(job.peer.id)
@@ -203,7 +207,8 @@ const DayRelations=(()=>{
           }
           if(job.ref&&!result.active)fact.notes.push('참고 자료 · 파일 열기 확인, 대조할 선택일 항목 없음')
           if(!core.has(r.id)){
-            fact.src=src;fact.peer=peer
+            fact.src=src;fact.peer=linked
+            if(linked&&result.repairs&&[src,linked].every(x=>/\.xlsx$/i.test(x.name)))fact.repairs=result.repairs
             fact.taxes=job.taxes
             if(peer)fact.openDay=src.ym===ym?day:src.ym+'-01'
           }

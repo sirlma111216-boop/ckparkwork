@@ -25,6 +25,10 @@
 #day-close .dc-book{border-top:1px solid #e0eaf1;padding:11px 0 9px;font-variant-numeric:tabular-nums}
 #day-close .dc-book button{padding:4px 9px;border:0}
 #day-close .dc-book .bar{margin-bottom:3px}
+#day-close .dc-repair,#day-close #dc-repaired{margin-top:10px;padding:12px;border-radius:9px;background:#edf8f5;color:#0a6358;font-size:14px;line-height:1.55}
+#day-close .dc-repair ul{margin:6px 0;padding-left:19px;color:#203e50}
+#day-close .dc-repair button{margin-top:5px;padding-inline:14px}
+#day-close .dc-repair [role=status]:empty{display:none}
 #day-close .dc-site{padding:0 12px;margin:12px 0;overflow-wrap:anywhere}
 #day-close .dc-site h4{margin:0 -12px;padding:10px 12px;background:var(--bg);color:var(--c);border-radius:12px 12px 0 0;display:flex;gap:6px;align-items:center;justify-content:space-between}
 #day-close h4 span{font-size:13px}

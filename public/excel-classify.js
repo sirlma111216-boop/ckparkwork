@@ -106,8 +106,15 @@
     if (named && dates.size === 1 && !dates.has(named) && !ongoing && kind !== 'tax' && !months.size)
       warnings.push('파일명과 시트의 기준월이 다릅니다. 대상 기간을 확인하세요.')
     const folderMonth = readMonth(folder.at(-1) || '')
-    if (named && folderMonth && named !== folderMonth && ['feeTotal','feeDetail'].includes(kind))
+    if (named && folderMonth && named !== folderMonth && ['feeTotal','feeDetail'].includes(kind)) {
+      // A reused filename can still contain last month's label. Do not infer
+      // the month from a parent directory alone or a partial date range.
+      if (/^\d{4}[년._-]\d{1,2}월?$/.test(folder.at(-1)) && months.size === 1 && months.has(folderMonth)) {
+        warnings.push('파일명과 달리 본문과 월 폴더가 일치해 '+folderMonth+'월로 분류했습니다.')
+        return folderMonth
+      }
       warnings.push('관리비 폴더와 파일명의 월이 다릅니다. 부과 기간을 확인하세요.')
+    }
     // A withholding cover with a filing date is normally named after the
     // following month's deadline. A plain month remains as written.
     if (kind === 'tax' && named && /원천세/.test(name) && /표지|신고일|신고분|납부일/.test(name) &&

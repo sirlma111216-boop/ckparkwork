@@ -116,16 +116,18 @@ const ExcelLinks=(()=>{
     })}
   }
   function stamp(file){return {at:file.lastModified,size:file.size}}
+  const feeRow=r=>['feeTotal','feeDetail'].includes(r.k)
   function classified(r,info,file){
     r.relations=info.relations
     Object.assign(r,stamp(file),{hash:info.hash,sheets:info.sheets,checked:true,error:'',problemCode:'',warnings:info.warnings,flowMonths:info.flowMonths})
     if(!r.fixed)Object.assign(r,{g:info.g,k:info.kind,ym:info.ym,s:info.warnings.length||info.confidence==='low'?'review':'ok'})
+    if(feeRow(r))r.feeChecked=true
   }
   async function examine(r,worker,force=false){
     const before=r.hash
     try{
       const file=await r.handle.getFile()
-      if(!force&&r.checked&&(r.relations?.audit||r.error)&&r.at===file.lastModified&&r.size===file.size&&(!r.error||r.skip&&r.problemCode)&&
+      if(!force&&(!feeRow(r)||r.feeChecked||r.error)&&r.checked&&(r.relations?.audit||r.error)&&r.at===file.lastModified&&r.size===file.size&&(!r.error||r.skip&&r.problemCode)&&
         (!['monthly','ledger','report'].includes(r.k)||r.flowMonths||r.skip))return false
       Object.assign(r,stamp(file),{skip:false})
       if(file.size>33554432)throw Object.assign(Error('32MB 초과 · Excel에서 확인'),{code:'large'})
@@ -263,6 +265,15 @@ const ExcelLinks=(()=>{
     if(blob.size>33554432)throw Error('작성본이 32MB를 초과해 자동 저장을 중단했습니다. 사본을 내려받아 확인하세요.')
     const next=await ExcelDisk.write({handle:r.handle,dir:r.dir,id,expected,blob})
     Object.assign(r,stamp(next.file),{hash:next.hash,lastEdit:Date.now(),lastDay:day,changed:false,fixed:true,refs,checked:true,error:''})
+    if(feeRow(r)){
+      try{
+        const info=await SheetStore.run({action:'scan',file:next.file,path:r.path,ym:r.ym})
+        if(info.hash===r.hash){
+          classified(r,info,next.file)
+          r.s=info.warnings.length||info.kind!==r.k||info.ym!==r.ym?'review':'ok'
+        }
+      }catch{r.feeChecked=false}
+    }
     if(['ledger','report'].includes(r.k)&&day&&!r.flowMonths?.includes(day.slice(0,7))){
       // Refresh from worksheet dates, never infer a period from an editor selection.
       try{r.flowMonths=(await SheetStore.run({action:'scan',file:next.file,path:r.path,ym:r.ym})).flowMonths}catch{r.flowMonths=undefined}

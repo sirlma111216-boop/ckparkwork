@@ -4,14 +4,14 @@ importScripts('forms-package.js','rel-index.js','rel-tables.js','day-bank.js','d
 
 // File bytes and extracted rows stay in this dedicated worker. Return only fixed
 // classifications, dates, counts, sheet locations and row/column coordinates.
-async function read(file,preview) {
+async function read(file,preview,styles=false) {
   const bytes=new Uint8Array(await file.arrayBuffer())
   if(!((bytes[0]===0x50&&bytes[1]===0x4b)||(bytes[0]===0xd0&&bytes[1]===0xcf))){
     const head=new TextDecoder().decode(bytes.subarray(0,4096))
     if(/<\s*(?:!doctype\s+html|html|table|head)\b/i.test(head))throw Error('html')
     throw Error('format')
   }
-  const wb=XLSX.read(bytes,{type:'array',cellDates:false,cellHTML:false,cellText:false,
+  const wb=XLSX.read(bytes,{type:'array',cellDates:false,cellHTML:false,cellText:false,cellStyles:styles,
     sheetRows:preview?100:0,cellFormula:true,bookVBA:false,bookFiles:false})
   if(!wb.SheetNames.length)throw Error('empty')
   return {wb,bytes}
@@ -121,9 +121,24 @@ async function match({files,ym}){
 const dayBooks=new Map()
 self.onmessage=async e=>{
   try {
+    if(e.data.action==='fee-repair'){
+      const {file,peer,ym,after}=e.data
+      self.FormDrivers=Object.create(null)
+      importScripts('fee-audit.js','forms-fees.js')
+      const wb=(await read(file,false,true)).wb,detail=(await read(peer,false,true)).wb
+      const result=FormDrivers.fees({wb,kind:'feeTotal',ym,sources:{feeDetail:[detail]},
+        value:(n,a)=>wb.Sheets[n]?.[a]?.v,cell:()=>({})})
+      const plan=result.repairPlan
+      if(after){
+        const ok=!!plan&&FeeAudit.verify(wb,(await read(after[0],false,true)).wb,plan.total)&&
+          FeeAudit.verify(detail,(await read(after[1],false,true)).wb,plan.detail)
+        return self.postMessage({data:{ok}})
+      }
+      return self.postMessage({data:plan||null})
+    }
     if(e.data.action==='day'){
       const job=e.data
-      const {wb}=await read(job.file,false)
+      const {wb}=await read(job.file,false,job.k==='feeTotal')
       let ledger
       if(job.ledger){
         const cached=dayBooks.get(job.g)
@@ -133,10 +148,10 @@ self.onmessage=async e=>{
           if(job.ledgerHash)dayBooks.set(job.g,{hash:job.ledgerHash,wb:ledger})
         }
       }
-      const peer=job.peer?(await read(job.peer,false)).wb:null
+      const peer=job.peer?(await read(job.peer,false,true)).wb:null
       if(job.k==='feeTotal'&&peer){
         self.FormDrivers||=Object.create(null)
-        importScripts('forms-fees.js')
+        importScripts('fee-audit.js','forms-fees.js')
       }
       if(job.g===2&&['cash','receipt','bank'].includes(job.k))importScripts('flow-office.js')
       const data=DayFacts.verify(job,wb,ledger,peer)

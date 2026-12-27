@@ -10,7 +10,11 @@
   const shops=ws=>/면적/.test(clean(ws?.C5?.v))&&/장기수선/.test(clean(ws?.L6?.v))&&/부가/.test(clean(ws?.V6?.v))&&/총납부/.test(clean(ws?.AA5?.v))&&/소계/.test(clean(ws?.A12?.v))
   function structure(book,kind){
     const check=kind==='feeTotal'?summary:shops
-    return book?.SheetNames?.find(n=>check(book.Sheets[n]))
+    const matches=book?.SheetNames?.filter((n,i)=>!book.Workbook?.Sheets?.[i]?.Hidden&&check(book.Sheets[n]))
+    if(matches?.length===1)return matches[0]
+    // Individual print sheets repeat the headers but reference the master.
+    const masters=matches?.filter(n=>!book.Sheets[n].A3?.f&&!book.Sheets[n].A3?.F)
+    return masters?.length===1?masters[0]:undefined
   }
 
   // Restricted, read-only arithmetic for the fee templates. Never execute
@@ -56,6 +60,13 @@
         if(!/^[A-Z]{1,3}[1-9]\d{0,5}$/.test(addr))fail()
         return addr
       }
+      // SUM ignores text and booleans in referenced cells, including
+      // annotated rows. A text operand in arithmetic is still unsupported.
+      const summand=(s,a)=>{
+        const c=book.Sheets[s]?.[a],v=read(s,a)
+        if(!c?.f&&c?.t!=='e'&&(typeof v==='string'||typeof v==='boolean'))return 0
+        return resolve(s,a,depth+1)
+      }
       function atom(){
         if(take('-'))return -atom()
         if(take('+'))return atom()
@@ -65,8 +76,16 @@
           const f=tokens[i++].toUpperCase()
           want('(')
           if(f==='SUM'){
-            let n=sum()
-            while(take(','))n+=sum()
+            function argument(){
+              const saved=i
+              let s=sheet
+              if(peek()?.endsWith('!'))s=tokens[i++].slice(0,-1).replace(/^'|'$/g,'').replaceAll("''","'")
+              if(/^\$?[A-Z]{1,3}\$?\d+$/i.test(peek())&&[',',')'].includes(tokens[i+1]))return summand(s,ref())
+              i=saved
+              return sum()
+            }
+            let n=argument()
+            while(take(','))n+=argument()
             want(')')
             return n
           }
@@ -88,7 +107,7 @@
         if(a.r>b.r||a.c>b.c||(b.r-a.r+1)*(b.c-a.c+1)>1000)fail()
         let n=0
         for(let r=a.r;r<=b.r;r++)for(let c=a.c;c<=b.c;c++)
-          n+=resolve(target,XLSX.utils.encode_cell({r,c}),depth+1)
+          n+=summand(target,XLSX.utils.encode_cell({r,c}))
         return n
       }
       function factor(){const n=atom();return take('%')?n/100:n}
@@ -113,7 +132,7 @@
     const text=String(value??'')
     const [year,month]=ym.split('-')
     const last=new Date(Date.UTC(+year,+month,0)).getUTCDate()
-    const dates=[...text.matchAll(/(\d{4})([년./-]\s*)(\d\d?)([월./-]\s*)(\d\d?)/g)]
+    const dates=[...text.matchAll(/(?<!\d)(\d{4})([년./-]\s*)(\d\d?)([월./-]\s*)(\d\d?)(?!\d)/g)]
     if(dates.length!==2){
       issues.push(label+'의 시작일과 종료일을 읽을 수 없습니다.')
       return {}
@@ -124,18 +143,19 @@
     const valid=t=>new Date(stamp(t)).getUTCMonth()===+t[3]-1&&new Date(stamp(t)).getUTCDate()===+t[5]
     const duration=(stamp(b)-stamp(a))/86400000+1
     const normal=valid(a)&&valid(b)
-    if(!normal)issues.push(label+'에 달력에 없는 날짜가 있습니다.')
+    if(!normal)issues.push(label+'에 달력에 없는 날짜가 있습니다. '+(!valid(a)?a[0]:b[0]))
     if(duration<1||duration>40)issues.push(label+'의 사용 기간이 한 달 범위를 벗어납니다.')
     if(key(a)!==ym)issues.push(label+' 시작월과 귀속월이 다릅니다.')
-    const info={valid:normal&&key(a)===ym,range:stamp(a)+'/'+stamp(b)}
+    const info={valid:normal&&key(a)===ym&&duration>=1&&duration<=40,range:[key(a),+a[5],key(b),+b[5]].join('/')}
     if(kind!=='billing')return info
-    const partial=+a[5]!==1||key(a)!==key(b)||(+b[5]<new Date(Date.UTC(+b[1],+b[3],0)).getUTCDate())
+    const partial=+a[5]!==1||key(a)!==ym||key(b)!==ym||+b[5]<last||+b[5]>31
     if(partial){
       issues.push(label+'에 일할 또는 별도 기간이 있습니다. 시작일·종료일과 점포별 배분을 확인하세요.')
       return {...info,partial:true}
     }
-    const next=text.replace(a[0],year+a[2]+month+a[4]+'01').replace(b[0],year+b[2]+month+b[4]+last)
-    return {...info,suggestion:next!==text?next:undefined}
+    const end=b.index+b[0].length
+    const next=text.slice(0,end-b[5].length)+last+text.slice(end)
+    return {...info,suggestion:+b[5]>last?next:undefined}
   }
   const chargeRows=[
     ['일반관리비','F12'],['화재보험료','O12'],['장기수선충당금','L12'],['전용 전기','U12'],['공용 전기','U13'],
@@ -143,6 +163,69 @@
     ['방화·전기관리','H12','I12'],['청소비','J12'],['관리직 등','G12'],['전화비','K12'],['정화조','N12'],
     ['소방·전기 점검','P12'],['기타 수리','Q12'],['공용부 관리비','M12'],['합계','Z12']
   ]
+  // Reconcile the actual path S23 → charge rows → store subtotals → Z12.
+  // V12 is a display subtotal. The two invoices use V8 and V10 directly.
+  function reconcileFees(t,d,total,detail,delta,section){
+    const report=[],rows=[],items=[]
+    const formula=(ws,a)=>clean(ws[a]?.f).toUpperCase().replaceAll('$','').replace(/^=/,'')
+    const signed=n=>(n>0?'+':'')+fmt(n)+'원'
+    const add=(label,where,n,why)=>{
+      if(n)rows.push([label,where,n,why])
+    }
+    const charges=chargeRows.slice(0,-1).map(([name,...cols],i)=>({
+      name,cols,addr:'S'+(i+5),a:t('S'+(i+5)),b:sum(...cols.map(d))
+    }))
+    if(delta==null||!total.S23||!detail.Z12||!detail.Z8||!detail.Z10||
+       charges.some(x=>!Number.isFinite(x.a)||!Number.isFinite(x.b)))
+      return ['항목별 차이 미확인 · 총괄표 S5~S23과 명세서 항목별 소계, Z8·Z10·Z12를 확인하세요.']
+    const before=gap(t('S23'),sum(...charges.map(x=>x.a)))
+    const omit=/-S21$/.test(formula(total,'S23'))&&before===t('S21')
+    add('총괄표 합계 기준','S23 → S5~S22',before,omit?'합계에서 제외한 기타 수리비 S21을 항목 대조에만 복원':'전체 항목 합과 S23의 차이 · 합계 범위 확인 필요')
+    for(const {name,cols,addr,a,b} of charges){
+      const n=gap(a,b)
+      if(!n)continue
+      let why='명세서 '+fmt(b)+'원 − 총괄표 '+fmt(a)+'원'
+      const extra=formula(detail,'F8').match(/^ROUNDUP\(C8\*D17,-1\)\+(\d+)$/)
+      if(addr==='S5'&&extra&&formula(detail,'F12')==='SUM(F8:F11)')
+        why+=' · F8에 가산된 '+fmt(+extra[1])+'원 포함'
+      if(addr==='S12'&&formula(detail,'X12')==='X10')why+=' · 두 번째 점포 X10만 반영'
+      add(name,addr+' / '+cols.join('+'),n,why)
+      items.push(name+' '+signed(n))
+    }
+    const adjustments=rows.length
+    const amount=(...addresses)=>sum(...addresses.map(d))
+    const r=amount('R8','R10'),w=amount('T8','T10'),y=amount('Y8','Y10'),z=amount('Z8','Z10')
+    const display=letters=>sum(...charges.filter(x=>letters.includes(x.cols[0][0])).map(x=>x.b))
+    const electric=display('UVWX')
+    if([r,w,y,z].every(Number.isFinite)){
+      add('관리비 소계','R8 + R10 / F12~Q12',gap(display('FGHIJKLMNOPQ'),r),'점포별 관리비와 항목 합의 차이')
+      add('수도 소계','T8 + T10 / S12 + S13',gap(display('S'),w),'점포별 수도료와 항목 합의 차이')
+      const f=a=>formula(detail,a)
+      const bases=[amount('V9','W8','W9','X8','X9'),amount('V11','W10','X10')]
+      const rounded='ROUNDDOWN((V11+W10+X10),-1)'
+      const known=f('V9')==='SUM(U8:U9,V8)'&&f('V11')==='U10+U11+V10'&&
+        f('Y8')==='ROUND(SUM(V9,W8:X9),0)'&&[rounded,'('+rounded+')'].includes(f('Y10'))
+      if(known&&bases.every(Number.isFinite)&&Number.isFinite(amount('V8','V10'))){
+        const vat=gap(d('V12'),amount('V8','V10'))
+        add('부가세 반영 기준','V8 + V10 − V12',vat,'점포별 전기료는 V12 대신 V8·V10을 사용')
+        add('전기료 구성액','V9·V11, W·X열',gap(electric+vat,sum(...bases)),'부가세 외 전기료 구성액과 표시 소계 차이')
+        add('첫 점포 전기료 반올림','Y8',gap(bases[0],d('Y8')),'원 단위 반올림')
+        add('두 번째 점포 전기료 절사','Y10',gap(bases[1],d('Y10')),'십 원 미만 절사')
+      }else add('전기료 소계','Y8 + Y10 / U12~X13',gap(electric,y),'점포별 전기료와 항목 합의 차이 · 수식 확인 필요')
+      add('점포별 합계','Z8 + Z10',gap(sum(r,w,y),z),'관리비·수도·전기 합산과 점포별 청구액의 차이')
+      add('최종 합계','Z12',gap(z,d('Z12')),'두 점포 합산과 명세서 합계의 차이')
+    }
+    const rest=gap(sum(...rows.map(x=>x[2])),delta)
+    add('추가 확인 필요','S23 / Z12',rest,'항목별 비교만으로 설명되지 않는 차이')
+    if(!rows.length)return report
+    if(before)report.push('총괄표 합계 기준 '+signed(before)+' · '+rows[0][3])
+    if(items.length)report.push('항목별 차이 · '+items.join(', '))
+    for(const [label,where,n,why] of rows.slice(adjustments))report.push(label+' '+signed(n)+' ('+where+') · '+why)
+    rows.push(['최종 차이','Z12 − S23',delta,'명세서 합계에서 총괄표 부과액을 뺀 값'])
+    section('부과액 차이의 원인',['항목','위치','차이','계산 근거'],rows.map(([k,a,n,why])=>[k,a,signed(n),why]),
+      '위에서부터 차이를 한 번씩 더하면 최종 차이가 됩니다. 표시 소계와 실제 점포별 청구액의 계산 경로를 구분했습니다.')
+    return report
+  }
   self.FormDrivers.fees=ctx=>{
     const {wb,kind,ym,sources={}}=ctx
     const isSum=kind==='feeTotal'
@@ -167,10 +250,9 @@
     const tCalc=ts&&calc(tb), dCalc=ds&&calc(db)
     const t=addr=>ts?tCalc(ts,addr):null
     const d=addr=>ds?dCalc(ds,addr):null
-    const source=(s,a)=>read(s===ts?tb:db,s,a)
+    const totalValue=a=>read(tb,ts,a),detailValue=a=>read(db,ds,a)
     const change=(addr,type,suggest,why)=>ctx.cell(sheet,addr,type,suggest,why)
     const localCalc=isSum?tCalc:dCalc
-    const label=(s,addr)=>s+'!'+addr
     const field=(addr,suggest,why)=>{
       const cell=ws[addr]
       if(cell?.f||cell?.F)return fmt(localCalc(sheet,addr))+' · 수식'
@@ -180,38 +262,49 @@
     }
     if(!ref)issues.push(others.length>1?'비교할 상대 양식 한 개를 선택하세요. 월 전체 자료와 일할 자료를 구분해 주세요.':
       (isSum?'점포별 명세서':'관리비 총괄표')+'를 함께 선택하면 항목별로 맞춰 볼 수 있습니다.')
-    let tp,dp,headOK=false
+    const hints=output.auditNotes=[]
+    let tp,dp,headOK=false,titleOK=false
     if(ts){
-      const heading=clean(source(ts,'A3'))
+      const heading=clean(totalValue('A3'))
       const hit=/(\d{4})년(\d\d?)월/.exec(heading)
       headOK=!!hit&&hit[1]+'-'+hit[2].padStart(2,'0')===ym
       if(!headOK)issues.push('총괄표 A3의 부과월과 귀속월을 확인하세요.')
-      tp=periodCheck(source(ts,'A52'),'총괄표 전기 A52',ym,'billing',issues)
-      periodCheck(source(ts,'A66'),'총괄표 수도 A66',ym,'water',issues)
-      periodCheck(source(ts,'B105'),'총괄표 전화 B105',ym,'phone',issues)
+      tp=periodCheck(totalValue('A52'),'총괄표 전기 A52',ym,'billing',issues)
+      periodCheck(totalValue('A66'),'총괄표 수도 A66',ym,'water',issues)
+      const unused=t('S18')===0&&t('A107')===0&&(!ds||d('K12')===0&&d('E43')===0)
+      const phone=periodCheck(totalValue('B105'),'총괄표 전화 B105',ym,'phone',unused?[]:issues)
+      if(unused&&!phone.valid)hints.push('전화비 B105는 이전 기간 표시입니다. 이번 달 발생액과 부과액이 모두 0원이어서 날짜를 유지합니다.')
     }
     if(ds){
-      dp=periodCheck(source(ds,'A3'),'점포별 산출 기간 A3',ym,'billing',issues)
-      const title=clean(source(ds,'A1')).match(/(\d\d?)월/)
-      if(title&&+title[1]!==+ym.slice(5))issues.push('점포별 제목의 월과 귀속월이 다릅니다.')
+      dp=periodCheck(detailValue('A3'),'점포별 산출 기간 A3',ym,'billing',issues)
+      const title=clean(detailValue('A1')).match(/(?:(\d{4})년)?(\d\d?)월/)
+      titleOK=!!title&&+title[2]===+ym.slice(5)&&(!title[1]||title[1]===ym.slice(0,4))
+      if(!titleOK)issues.push('점포별 제목의 월과 귀속월이 다릅니다. A1을 확인하세요.')
     }
     if(ts&&ds&&tp.range!==dp.range)issues.push('총괄표 전기와 점포별 명세서의 기간이 다릅니다. 동일 기간 자료인지 확인하세요.')
-    const coordinated=ts&&ds&&tp.valid&&dp.valid&&!tp.partial&&!dp.partial&&tp.range===dp.range&&headOK
+    const coordinated=ts&&ds&&tp.valid&&dp.valid&&!tp.partial&&!dp.partial&&tp.range===dp.range&&headOK&&titleOK
     if(coordinated===false&&ts&&ds)notes.push('기간이 일치하는 정상 월 자료에서만 상대 파일의 숫자를 제안합니다.')
-    const errors=[]
-    for(const n of wb.SheetNames){
-      const sh=wb.Sheets[n]
-      if(!sh)continue
-      for(const a in sh)if(sh[a]?.t==='e'||sh[a]?.f?.includes('#REF!'))errors.push(label(n,a))
+    for(const [book,role] of [[tb,'총괄표'],[db,'명세서']])for(const n of book?.SheetNames||[]){
+      const sh=book.Sheets[n]
+      const errors=Object.keys(sh||{}).filter(a=>sh[a]?.t==='e'||sh[a]?.f?.includes('#REF!'))
+      if(errors.length)issues.push(role+' 원본의 수식·참조 오류 '+errors.length+'개 · '+n+' · '+errors.join(', '))
     }
-    if(errors.length)issues.push('원본의 수식·참조 오류 '+errors.length+'개를 확인하세요. '+errors.slice(0,3).join(', '))
-    const feeTotal=t('S23'), feeDetail=d('Z12'),delta=gap(feeTotal,feeDetail)
+    // An empty line item contributes zero, but an absent grand total
+    // cannot be used as evidence that the two forms agree.
+    const total=(book,s,addr,calc)=>s&&(book.Sheets[s]?.[addr]?.f||clean(read(book,s,addr)))?calc(addr):null
+    const feeTotal=total(tb,ts,'S23',t),feeDetail=total(db,ds,'Z12',d),delta=gap(feeTotal,feeDetail)
+    if(ts&&ds&&feeTotal!=null&&feeDetail!=null){
+      const matches=feeTotal===tb.Sheets[ts].S23?.v&&feeDetail===db.Sheets[ds].Z12?.v
+      hints.push(matches?'두 원본에 저장된 합계와 앱에서 다시 계산한 합계가 각각 일치합니다.':
+        '원본에 저장된 합계와 현재 검산 결과가 다르거나 저장된 값이 없습니다. 입력값과 Excel 재계산 결과를 확인하세요.')
+    }
     if(ts)stats.push(['총괄 부과액',fmt(feeTotal),'원'])
     if(ds)stats.push(['점포별 합계',fmt(feeDetail),'원'])
     if(ts&&ds)stats.push(['명세서 − 총괄표',fmt(delta),'원'])
     if(ds)stats.push(['납부액 합산',fmt(d('AA12')),'원'])
     if((ts&&feeTotal==null)||(ds&&feeDetail==null))issues.push('합계 수식 일부를 웹에서 해석할 수 없습니다. 원본 수식과 Excel 계산 결과를 확인하세요.')
-    if(delta)issues.push('점포별 합계가 총괄표와 '+fmt(Math.abs(delta))+'원 차이 납니다. 수리비 제외·전용 요금·절사·수식 보정 내역을 확인하세요.')
+    output.reconciliation=ts&&ds?reconcileFees(t,d,tb.Sheets[ts],db.Sheets[ds],delta,section):[]
+    if(delta)issues.push('부과액 차이 · 점포별 합계가 총괄표보다 '+fmt(Math.abs(delta))+'원 '+(delta>0?'많습니다.':'적습니다.')+' '+(output.reconciliation[0]?.includes('미확인')?output.reconciliation[0]:'부과액 차이의 원인을 확인하세요.'))
     if(sheet===home){
       const rows=[]
       const dateRow=(title,addr,v)=>{
@@ -220,13 +313,13 @@
       }
       if(isSum){
         dateRow('부과월','A3',tp.partial?undefined:ym.slice(0,4)+'년 '+ym.slice(-2)+'월')
-        dateRow('전기 기간','A52',tp.suggestion)
+        dateRow('전기 기간','A52',headOK&&!ws.A52?.f?tp.suggestion:undefined)
         dateRow('수도 기간','A66')
         dateRow('전화 기간','B105')
       }else{
         const orig=String(ctx.value(sheet,'A1')??'')
         dateRow('제목','A1',dp.partial?undefined:orig.replace(/\d\d?월/,Number(ym.slice(5))+'월'))
-        dateRow('산출 기간','A3',dp.suggestion)
+        dateRow('산출 기간','A3',titleOK&&!ws.A3?.f?dp.suggestion:undefined)
       }
       section('부과 기간',['항목','표시 문구'],rows,'기간 문구를 바꾸어도 실제 사용량과 일할 금액은 자동으로 바뀌지 않습니다.')
     }else{
@@ -246,7 +339,7 @@
       const dw=db.Sheets[ds]
       const vatRows=[],rows=[]
       for(const n of [8,10]){
-        const store=String(source(ds,'B'+n)||'점포 '+n+'행')
+        const store=String(detailValue('B'+n)||'점포 '+n+'행')
         const amt=c=>d(c+n)
         const sub=sum(amt('R'),amt('T'),amt('Y')),invoice=amt('Z')
         const taxBasis=sum(amt('U'),d('U'+(n+1)))
@@ -269,10 +362,18 @@
       section('전기 부가세 검산',['점포','위치','전기 공급액','식 기준액','부가세','차이'],vatRows,
         '원본 수식에서 10%와 십 원 단위의 반올림·절사가 확인되는 행만 기준액을 계산합니다.')
     }
+    // Only a real source value can be copied. A missing cell is zero in SUM,
+    // but is not an instruction to replace an existing amount with zero.
+    function offerFrom(ref){
+      if(!coordinated||!ref)return
+      const c=tb.Sheets[ts][ref]
+      if(!c?.f&&!Number.isFinite(totalValue(ref)))return
+      return t(ref)
+    }
     function inputs(title,fields){
       const rows=[]
       for(const [a,name,refAddr,precision] of fields){
-        const v=refAddr&&coordinated?t(refAddr):null
+        const v=offerFrom(refAddr)
         const proposal=v==null?undefined:precision==null?v:Number(v.toFixed(precision))
         const why=proposal==null?'':'총괄표 '+refAddr+(precision==null?'':' · '+(precision?'소수 '+precision+'자리':'정수')+' 반올림')
         rows.push([name,a,field(a,proposal,why)])
@@ -311,11 +412,13 @@
       const pairs=[['면적 (㎡)','C','M46'],['수도 사용량 (㎥)','E'],['일반관리','F'],['관리직 등','G',null,'K101'],
         ['방화관리','H','M79','M80'],['전기안전','I','S79','S80'],['청소용역','J',null,'K94'],['전화','K'],['장기수선','L','G46'],
         ['공용부 관리','M',null,'S22'],['정화조','N'],['화재보험','O'],['점검','P'],['기타 수리','Q'],['TV 수신료','X',null,'L59']]
-      const store=n=>String(source(ds,'B'+n)||'점포 '+n+'행')
+      const store=n=>String(detailValue('B'+n)||'점포 '+n+'행')
       const charge=(c,n,src)=>{
         const addr=c+n
         if(!ws[addr]&&['G8','J8','M8'].includes(addr))return '—'
-        const offer=coordinated&&src?t(src):null
+        // These are per-tenant allocations. Keep explicit amounts, including
+        // a deliberately entered zero, even when the building total differs.
+        const offer=clean(ctx.value(sheet,addr))?undefined:offerFrom(src)
         return field(addr,offer,'총괄표 '+src)
       }
       section('점포별 부과 항목',['항목',store(8),store(10)],pairs.map(([name,c,a,b])=>[name,charge(c,8,a),charge(c,10,b)]),
@@ -323,7 +426,8 @@
       if(gap(d('I17'),d('C12')))issues.push('전체 면적 I17과 점포 면적 합계 C12가 다릅니다.')
       if(d('E10')<0)issues.push('첫 점포 수도 사용량이 전체 전용 사용량보다 큽니다.')
     }
-    notes.push('검산은 지원하는 수식에 한정됩니다. 원본의 월별 가감액과 단가 설명 문구는 새 기간에도 남으므로 최종 청구 전 확인하세요.')
+    if(self.FeeAudit&&ts&&ds)self.FeeAudit.inspect({tb,db,ts,ds,t,d,ym,tp,dp,headOK,titleOK,feeTotal,feeDetail,output})
+    notes.push(...hints,'검산은 지원하는 수식에 한정됩니다. 원본의 월별 가감액과 단가 설명 문구는 새 기간에도 남으므로 최종 청구 전 확인하세요.')
     return output
   }
 })()

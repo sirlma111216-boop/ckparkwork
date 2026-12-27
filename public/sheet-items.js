@@ -156,19 +156,37 @@
   }
   // Update numeric results supported by the same evaluator as the viewport.
   // Leave unsupported, textual, error and unrelated caches to Excel.
-  function totals(wb,model,edits){
+  function totals(wb,model,edits,kind){
     if(!edits.length)return []
     const calc=SheetCalc.create(wb,{...model,edits}),plans=[]
-    for(const sheet of new Set(edits.map(e=>e.sheet||model.sheet))){
+    const edited=new Set(edits.map(e=>e.sheet||model.sheet))
+    // Fee documents print invoices from another tab. Re-evaluate the two
+    // generations independently (an empty address forces a fresh baseline).
+    // An unrelated formula with an old cache is not an edit dependency.
+    const fees=kind==='feeTotal'||kind==='feeDetail'
+    const prior=fees&&SheetCalc.create(wb,{sheet:model.sheet,edits:[{addr:'',raw:0}]})
+    const sheets=fees?new Set([...edited,...wb.SheetNames]):edited
+    let remaining=40000
+    for(const sheet of sheets){
       const ws=wb.Sheets[sheet],values={}
+      if(fees&&(!ws||ws['!protect']||wb.Workbook?.Sheets?.[wb.SheetNames.indexOf(sheet)]?.Hidden))continue
       let budget=10000
       for(const a of Object.keys(ws)){
         if(!ws[a]?.f||ws[a].F||!/^([A-Z]{1,3})\d+$/.test(a))continue
         if(--budget<0)break
+        if(fees&&(--remaining<0||ws[a].t!=='n'||/[\[\]#]/.test(ws[a].f)))continue
         const result=calc(sheet,a)
-        if(!result.stale&&Number.isFinite(result.value)&&ws[a].v!==result.value)values[a]=result.value
+        if(result.stale||!Number.isFinite(result.value)||ws[a].v===result.value)continue
+        if(fees){
+          const old=prior(sheet,a)
+          if(old.stale||!Number.isFinite(old.value)||old.value===result.value)continue
+        }
+        values[a]=result.value
       }
-      if(Object.keys(values).length)plans.push({sheet,values})
+      // FormExport only updates a tab without direct edits when explicitly
+      // marked as a dependent output. No formula text is replaced.
+      if(Object.keys(values).length)plans.push({sheet,values,...(!edited.has(sheet)?{external:true}:{})})
+      if(fees&&remaining<=0)break
     }
     return plans
   }

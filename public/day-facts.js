@@ -41,6 +41,8 @@
       value:(n,a)=>wb.Sheets[n]?.[a]?.v,cell:()=>({})})
     out.issues.push(...result.issues)
     out.notes.push(...result.stats.slice(0,3).map(([label,n,u])=>label+' '+n+(n==='확인 필요'?'':u)))
+    out.notes.push(...(result.reconciliation||[]),...(result.auditNotes||[]))
+    if(result.repairPlan?.labels.length)out.repairs=result.repairPlan.labels
     if(!result.stats.length&&!result.issues.length)out.issues.push('총괄표와 점포별 명세서의 양식을 확인하세요.')
   }
   function spending(out,wb,ledger,job){

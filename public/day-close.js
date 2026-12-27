@@ -1,4 +1,4 @@
-// Snapshot of the selected workday. No Excel edits or calendar writes here.
+// The scan is read-only. Fee corrections require a separate confirmed action.
 window.DayClose=(()=>{
   const kinds={ledger:'경리일보',report:'총무과 일일보고서',monthly:'월간 수입지출내역'}
   const money=v=>Number.isFinite(v)?v.toLocaleString('ko-KR')+'원':'미확인'
@@ -158,14 +158,54 @@ window.DayClose=(()=>{
     return results
   }
 
-  function bookHTML(b,index){
+  function repairHTML(b,index,day){
+    if(day>today||!b.src||!b.peer||!b.repairs?.length)return ''
+    return `<div class="dc-repair">
+      <strong>교정할 항목 ${b.repairs.length}건</strong>
+      <ul>${b.repairs.map(msg=>'<li>'+esc(msg)+'</li>').join('')}</ul>
+      <p>Excel에서 두 파일을 닫아 주세요. 원본을 백업한 뒤 위 항목만 저장합니다. 청구 금액은 바뀌지 않습니다.</p>
+      <button type="button" class="primary" data-repair="${index}">교정 후 저장</button>
+      <p id="dc-repair-${index}" role="status"></p></div>`
+  }
+  async function repair(b,index,day,s){
+    if(state!==s||s.repairing||day>today||$('dc-refresh').disabled||$('dc-save').disabled)return
+    const names=[b.src,b.peer].map(r=>r.path||r.name)
+    if(!confirm(['관리비 파일에 아래 교정 내용을 저장할까요?',...names,'',...b.repairs,'',
+      'Excel에서 두 파일을 닫아 주세요. 변경 전 원본을 백업하며 청구 금액은 유지합니다.'].join('\n')))return
+    const message=$('dc-repair-'+index)
+    s.repairing=true
+    const buttons=$('day-close').querySelectorAll('button:enabled')
+    for(const button of buttons)button.disabled=true
+    message.textContent='원본을 백업하고 교정 내용을 저장하고 있습니다.'
+    let saved=false
+    try{
+      await FeeRepair.apply(b)
+      saved=true
+    }catch(error){
+      message.className='dc-warn'
+      message.textContent=(error?.message||'저장 결과를 확인할 수 없습니다.')+' Excel에서 파일을 닫고 폴더 권한을 확인한 뒤 ‘다시 점검’을 누르세요.'
+    }finally{
+      s.repairing=false
+      for(const button of buttons)button.disabled=false
+    }
+    if(state!==s)return
+    if(saved)return scan(day,b.src.id)
+    // A partial write or external change can invalidate the old comparison.
+    $('dc-state').className='dc-attention'
+    $('dc-state').textContent='관리비 교정 결과를 확인할 수 없습니다. 장부를 다시 점검하세요.'
+    $('dc-save').disabled=true
+    for(const el of $('dc-books').querySelectorAll('[data-repair]'))el.disabled=true
+  }
+  function bookHTML(b,index,day,repaired){
     const v=b.value
     const title=b.title||kinds[b.k]
     const id=b.g===2&&kinds[b.k]&&!b.extra?b.k:'item-'+index
     return `<div class="dc-book"><div class="bar"><strong class="grow">${esc(title)}</strong>
       ${b.peer?`<button data-peer="${index}">명세서 열기</button>`:''}
       ${b.src?`<button data-book="${id}" aria-label="${esc(groups[b.g]+' '+title)} 열기">열기 ›</button>`:''}</div>
-      ${b.extra&&b.src?'<small>'+esc(b.src.path||b.src.name)+'</small>':''}
+      ${b.peer&&b.src?`<small>총괄표 · ${esc(b.src.path||b.src.name)}</small><small>명세서 · ${esc(b.peer.path||b.peer.name)}</small>`:
+        b.extra&&b.src?'<small>'+esc(b.src.path||b.src.name)+'</small>':''}
+      ${repaired&&b.src?.id===repaired?'<p id="dc-repaired" role="status" tabindex="-1">교정 내용을 저장하고 다시 점검했습니다.</p>':''}
       ${(b.taxes||[]).map((r,i)=>`<button data-tax="${index},${i}">원천세 열기 · ${esc(r.path||r.name)}</button>`).join('')}
       ${v&&b.g!==2?'<small>기초 잔액 '+money(v.opening)+' · 거래 '+v.count+'건</small>':''}
       ${v?`<div>수입 ${money(v.income)} · 지출 ${money(v.expense)}</div>`:''}
@@ -173,7 +213,7 @@ window.DayClose=(()=>{
       ${v?.accounts?.length?`<details><summary>계좌별 잔액 보기</summary>${v.accounts.map(a=>`<small>원본 ${a.row}행 · ${money(a.opening)} → ${money(a.closing)}</small>`).join('')}</details>`:''}
       ${b.notes.map(msg=>'<small>'+esc(msg)+'</small>').join('')}
       ${b.unused?.length?`<details><summary>선택일 내역이 없는 자료 ${b.unused.length}개</summary>${b.unused.map(s=>'<small>'+esc(s)+'</small>').join('')}</details>`:''}
-      ${b.issues.map(msg=>'<p class="dc-warn">'+esc(msg)+'</p>').join('')}</div>`
+      ${b.issues.map(msg=>'<p class="dc-warn">'+esc(msg)+'</p>').join('')}${repairHTML(b,index,day)}</div>`
   }
 
   function close(){
@@ -203,9 +243,9 @@ window.DayClose=(()=>{
         <button id="dc-save" class="primary">점검 기록 저장</button></div></div>
       <div class="dc-grid"><section><h3>처리할 일</h3><p>현재 진행 기준입니다. 항목을 눌러 처리하세요. 지난 일일 루틴은 제외합니다.</p>
         <div id="dc-tasks"></div><button id="dc-approval">결재 관리 ›</button></section>
-        <section><h3>사업장별 장부 대조</h3><p>선택일 거래와 관련 자료를 이 PC에서 다시 읽습니다. 원본은 변경하지 않습니다.</p><div id="dc-books"></div>
+        <section><h3>사업장별 장부 대조</h3><p>점검할 때는 이 PC의 파일을 읽기만 합니다. 관리비 교정은 저장을 확인한 뒤에만 적용됩니다.</p><div id="dc-books"></div>
         <button id="dc-folder">폴더와 연결 파일 확인 ›</button></section></div></div>`
-    root.oncancel=e=>{e.preventDefault();close()}
+    root.oncancel=e=>{e.preventDefault();if(!state?.repairing)close()}
     $('dc-close').onclick=close
     $('dc-refresh').onclick=()=>scan(day)
     $('dc-approval').onclick=()=>{close();openApprovalQueue()}
@@ -214,10 +254,10 @@ window.DayClose=(()=>{
     document.body.classList.add('fs-writing')
     return scan(day)
   }
-  async function scan(day){
+  async function scan(day,repaired){
     const s=state={},key='flow:day:'+day
     const p=tasks(day,pool)
-    $('dc-state').textContent='장부 확인 중…'
+    $('dc-state').textContent=repaired?'교정 내용을 저장했습니다. 장부를 다시 점검하고 있습니다.':'장부 확인 중…'
     $('dc-state').className=''
     $('dc-books').textContent='연결한 엑셀 파일을 읽고 있습니다.'
     $('dc-sites').innerHTML=''
@@ -260,8 +300,12 @@ window.DayClose=(()=>{
           ${ledger?.external===false?'<span class="dc-flag">통장·수납 미확인</span>':''}</button>`
       }).join('')
       $('dc-books').innerHTML=sites.map(({g,group,status})=>{
-        return `<section id="dc-site-${g}" tabindex="-1" class="dc-site c${g}"><h4>${esc(groups[g])}<span>${status}</span></h4>${group.map(b=>bookHTML(b,books.indexOf(b))).join('')}</section>`
+        return `<section id="dc-site-${g}" tabindex="-1" class="dc-site c${g}"><h4>${esc(groups[g])}<span>${status}</span></h4>${group.map(b=>bookHTML(b,books.indexOf(b),day,repaired)).join('')}</section>`
       }).join('')
+      for(const el of $('dc-books').querySelectorAll('[data-repair]')){
+        const i=+el.dataset.repair
+        el.onclick=()=>repair(books[i],i,day,s)
+      }
       for(const el of $('dc-sites').querySelectorAll('[data-site]'))el.onclick=()=>{
         const dest=$('dc-site-'+el.dataset.site)
         dest.focus({preventScroll:true})
@@ -289,9 +333,16 @@ window.DayClose=(()=>{
       $('dc-state').textContent=summary
       if(label!=='하루 점검 완료')$('dc-state').className='dc-attention'
       $('dc-log').textContent=prior?'직전 기록 · '+prior.at+' · '+prior.summary:''
+      if(repaired){
+        const notice=$('dc-repaired')
+        if(notice){
+          notice.focus({preventScroll:true})
+          notice.scrollIntoView({block:'center'})
+        }else $('dc-log').textContent='교정 내용을 저장했습니다. 관리비 파일 연결을 다시 확인하세요.'
+      }
       $('dc-save').disabled=day>today
       $('dc-save').onclick=async()=>{
-        if(state!==s||day>today)return
+        if(state!==s||day>today||s.repairing||$('dc-save').disabled)return
         $('dc-save').disabled=$('dc-refresh').disabled=true
         const at=new Date().toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})
         try{
@@ -308,7 +359,7 @@ window.DayClose=(()=>{
       if(state===s){
         $('dc-state').className='dc-attention'
         $('dc-state').textContent='장부 미확인 · 연결을 확인한 뒤 다시 점검하세요.'
-        $('dc-books').textContent='장부를 읽는 중 문제가 생겼습니다.'
+        $('dc-books').textContent=(repaired?'교정 내용을 저장했습니다. ':'')+'장부를 읽는 중 문제가 생겼습니다.'
       }
     }finally{if(state===s)$('dc-refresh').disabled=false}
   }

@@ -1,7 +1,7 @@
 'use strict'
 self.FormDrivers=Object.create(null)
 let primary
-importScripts('vendor/xlsx.full.min.js','excel-match.js','forms-package.js','forms-daily.js','forms-fees.js','forms-settle.js')
+importScripts('vendor/xlsx.full.min.js','excel-match.js','forms-package.js','forms-daily.js','fee-audit.js','forms-fees.js','forms-settle.js')
 importScripts('sheet-calc.js','sheet-style.js','sheet-model.js','sheet-blocks.js','sheet-items.js')
 importScripts('manual-reader.js','blocks-fees.js','blocks-books.js','blocks-people.js','blocks-patterns.js','sheet-pictures.js')
 importScripts('blocks-register.js','blocks-vouchers.js','blocks-withholding.js','rel-cash.js')
@@ -239,6 +239,10 @@ self.onmessage=async({data:job})=>{
       if(!current.legacy&&!model.copyTo&&['monthly','bank','receipt','cash'].includes(current.kind))
         model.formulaCaches=SheetItems.totals(current.wb,model,job.edits)
     }
+    // A save may run after switching from the input tab to an invoice or
+    // read-only cover. The edit set still belongs to the entire workbook.
+    if(!current.legacy&&!model.copyTo&&!model.paper.damaged&&['feeTotal','feeDetail'].includes(current.kind))
+      model.formulaCaches=SheetItems.totals(current.wb,model,job.edits,current.kind)
     // Some files open on a cover or summary. Keep it visible and offer a
     // direct link to the first tab with actual inputs, without staging edits.
     if(!job.preview&&!model.copyTo&&!model.paper.damaged&&!model.paper.pictures&&!job.edits.length&&

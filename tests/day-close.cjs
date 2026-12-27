@@ -10,12 +10,19 @@ function fixture(){
   const nodes={},rows=new Map(),store=new Map(),books={},actions=[]
   const $=id=>nodes[id]??={
     isConnected:true,open:false,showModal(){this.open=true},close(){this.open=false},replaceChildren(){},
+    focus(){this.focused=true},scrollIntoView(){this.scrolled=true},
     getAttribute(k){return this[k]??null},setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]},
     addEventListener(name,fn){this[name+'Action']=fn},
     querySelectorAll(q){
-      const key=q==='[data-book]'?'book':'task'
-      this.buttons=[...this.innerHTML.matchAll(new RegExp('data-'+key+'="([^"]+)"','g'))].map(m=>({dataset:{[key]:m[1]}}))
-      return this.buttons
+      if(q==='button:enabled')return [$('dc-close'),$('dc-refresh'),$('dc-save'),...$('dc-books').repairs].filter(el=>!el.disabled)
+      const key=q.match(/^\[data-(\w+)\]$/)[1]
+      const buttons=[...this.innerHTML.matchAll(new RegExp('data-'+key+'="([^"]+)"','g'))].map(m=>({dataset:{[key]:m[1]}}))
+      if(key==='repair'){
+        if(this.repairHTML!==this.innerHTML){this.repairHTML=this.innerHTML;this.repairs=buttons}
+        return this.repairs
+      }
+      this.buttons=buttons
+      return buttons
     }
   }
   const ctx={window:{},$,view:0,document:{body:{classList:{add(){},remove(){}}}},selected:day,today:day,
@@ -163,4 +170,75 @@ test('a future date stays a preview even with matching files and no open tasks',
   await open()
   assert.match($('dc-state').textContent,/예정일 미리보기/)
   assert.equal($('dc-save').disabled,true)
+})
+
+function fees(){
+  const fixtureState=fixture(),{ctx,linked}=fixtureState
+  linked()
+  const pair={g:1,k:'feeTotal',extra:true,title:'관리비',src:{id:'tot',name:'총괄표.xlsx'},
+    peer:{id:'det',name:'점포별.xlsx'},notes:[],issues:['청구 차액'],repairs:['산출 기간 <수정>','사용하지 않는 참조 정리']}
+  const run={checks:0,writes:0,allowed:false}
+  ctx.DayRelations.audit=async()=>{run.checks++;return [pair]}
+  ctx.confirm=prompt=>{run.prompt=prompt;return run.allowed}
+  return {...fixtureState,pair,run}
+}
+test('fee review lists both files and only writes on confirmation, locks controls and rescans without clearing unrelated issues',async()=>{
+  const {ctx,open,$,pair,run,store}=fees()
+  let finish
+  ctx.FeeRepair={apply:b=>{
+    assert.equal(b,pair)
+    run.writes++
+    return new Promise(resolve=>{finish=resolve})
+  }}
+  await open()
+  assert.match($('dc-books').innerHTML,/총괄표.xlsx.*점포별.xlsx.*교정할 항목 2건.*&lt;수정&gt;.*청구 금액은 바뀌지 않습니다/s)
+  const button=$('dc-books').repairs[0]
+  assert.equal(run.writes,0)
+  await button.onclick()
+  assert.equal(run.writes,0)
+  assert.match(run.prompt,/총괄표.xlsx.*점포별.xlsx.*참조 정리.*Excel.*백업/s)
+  run.allowed=true
+  const saved=button.onclick()
+  assert.equal(run.writes,1)
+  for(const el of [button,$('dc-close'),$('dc-refresh'),$('dc-save')])assert.equal(el.disabled,true)
+  await button.onclick()
+  $('writer').oncancel({preventDefault(){}})
+  assert.equal($('writer').open,true)
+  assert.equal(run.writes,1)
+  pair.repairs=[]
+  finish()
+  await saved
+  assert.equal(run.checks,2)
+  assert.equal($('dc-close').disabled,false)
+  assert.equal($('dc-save').disabled,false)
+  assert.match($('dc-books').innerHTML,/교정 내용을 저장하고 다시 점검했습니다.*청구 차액/s)
+  assert.equal($('dc-repaired').focused,true)
+  assert.equal($('dc-books').repairs.length,0)
+  assert.equal(store.get('flow:day:'+day),undefined)
+})
+test('fee errors identify next steps and require a fresh review before saving close results',async()=>{
+  const {ctx,open,$,run}=fees()
+  ctx.FeeRepair={apply:async()=>{throw Error('외부 변경 감지')}}
+  run.allowed=true
+  await open()
+  const b=$('dc-books').repairs[0]
+  await b.onclick()
+  assert.match($('dc-repair-'+b.dataset.repair).textContent,/외부 변경 감지.*다시 점검/)
+  assert.equal(b.disabled,true)
+  assert.equal($('dc-save').disabled,true)
+  assert.match($('dc-state').textContent,/관리비 교정 결과.*다시 점검/)
+  assert.equal($('dc-refresh').disabled,false)
+  assert.equal($('dc-close').disabled,false)
+  await $('dc-refresh').onclick()
+  assert.equal($('dc-save').disabled,false)
+})
+test('future days and missing fee peers never offer a repair',async()=>{
+  const {ctx,open,pair,$}=fees()
+  ctx.today='2026-12-28'
+  await open()
+  assert.doesNotMatch($('dc-books').innerHTML,/data-repair/)
+  ctx.today=day
+  pair.peer=null
+  await $('dc-refresh').onclick()
+  assert.doesNotMatch($('dc-books').innerHTML,/data-repair/)
 })

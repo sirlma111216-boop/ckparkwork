@@ -25,7 +25,7 @@ async function targetPlan({target,file,link,history}){
   const safe=RelCore.protect(target,plan,context.source.id,history)
   const {edits,issues,notes,records,matched,scope}=safe
   const sheet=edits[0]?.sheet
-  const formulaCaches=target.legacy||!edits.length?[]:SheetItems.totals(target.wb,{sheet},edits)
+  const formulaCaches=target.legacy||!edits.length?[]:SheetItems.totals(target.wb,{sheet},edits,target.k)
   let formulas=0
   if(link.external&&!safe.conflict){
     const calc=RelFormulas.project(context,target,edits)

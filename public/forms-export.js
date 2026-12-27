@@ -382,6 +382,28 @@ const FormExport=(()=>{
       changed.set(name,doc)
       return doc
     }
+    if(plan.feeFixes){
+      if(!/\.xlsx$/i.test(file.name)||copyTo||standalone||resetMonth||edits.length||formulaCache||formulaCaches.length||rowVisibility.length)
+        throw Error('관리비 교정은 다른 편집과 분리해서 실행하세요.')
+      for(const fix of plan.feeFixes){
+        const doc=await editDoc(fix.sheet)
+        const c=tag(doc,'c').find(node=>get(node,'r')===fix.addr)
+        if(!c)throw Error('교정할 셀 위치가 변경되었습니다.')
+        const f=one(c,'f'),v=one(c,'v')
+        if(f?.textContent!==fix.formula||f&&get(f,'t')&&!['normal'].includes(get(f,'t')))
+          throw Error('교정할 셀의 수식이 변경되었습니다.')
+        if(fix.op==='text'&&!f&&['A52','A3','A12','A14','E17','I37'].includes(fix.addr)&&typeof fix.raw==='string'){
+          setValue(doc,fix)
+        }else if(fix.op==='cache'&&f&&v&&/^A(3|46)$/.test(fix.addr)&&get(c,'t')==='str'&&typeof fix.raw==='string'){
+          v.textContent=fix.raw
+        }else if(fix.op==='retire'&&f&&/^(?:[GMS]71|[GMSY]85)$/.test(fix.addr)&&/!#REF!$/.test(f.textContent)&&
+          get(c,'t')==='e'&&v?.textContent==='#REF!'&&['1','true'].includes(get(c.parentNode,'hidden'))){
+          f.remove();v.remove();c.removeAttribute('t')
+        }else if(fix.op==='quantity'&&fix.addr==='E12'&&f?.textContent==='F39'&&v&&Number.isFinite(fix.raw)){
+          f.textContent='E10';v.textContent=String(fix.raw)
+        }else throw Error(fix.addr+' · 관리비 양식이 달라 저장할 수 없습니다.')
+      }
+    }
     if(resetMonth?.length)resetTransactions(await editDoc(sheet),resetMonth)
     for(const item of edits)setValue(await editDoc(target(item.sheet)),item)
     const plans=new Map()
@@ -406,7 +428,7 @@ const FormExport=(()=>{
     if(formulaCache&&changed.has(active))cacheTotals(changed.get(active),formulaCache)
     if(standalone)return singleSheet(pkg,book,list,plan,changed.get(active))
     const index=list.findIndex(t=>t.name===active&&!['hidden','veryHidden'].includes(get(t.node,'state')))
-    if(index>=0){
+    if(index>=0&&!plan.feeFixes){
       const v=one(book,'workbookView')
       if(v)v.setAttribute('activeTab',index)
       for(const item of list){
@@ -439,7 +461,8 @@ const FormExport=(()=>{
       const after=['oleSize','customWorkbookViews','pivotCaches','smartTagPr','smartTagTypes','webPublishing','fileRecoveryPr','webPublishObjects','extLst']
       root.insertBefore(calc,Array.from(root.children).find(n=>after.includes(n.localName))||null)
     }
-    calc.setAttribute('fullCalcOnLoad','1');calc.setAttribute('forceFullCalc','1');calc.setAttribute('calcMode','auto')
+    calc.setAttribute('fullCalcOnLoad','1');calc.setAttribute('forceFullCalc','1')
+    if(!plan.feeFixes)calc.setAttribute('calcMode','auto')
     await pkg.write(wb,xml(book))
     await pkg.write(relsPath,xml(rels))
     await pkg.write('[Content_Types].xml',xml(types))
