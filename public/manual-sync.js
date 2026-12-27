@@ -136,10 +136,26 @@ const ManualSync=(()=>{
       return {key,p,annual}
     })
   }
-  function decide(index,side){
+  let decisionId=0
+  async function decide(index,side){
     const conflict=state.conflicts?.[index]
-    if(!conflict||working)return
-    sync(true,{id:conflict.id,side,version:state.version,hash:state.hash})
+    if(!conflict||!['app','excel'].includes(side))return
+    const {id,version,hash}=state,rev=revision,token=++decisionId
+    // A periodic read or workbook scan may still be finishing when the
+    // button is pressed. Never apply a choice to another conflict or file.
+    const current=()=>token===decisionId&&rev===revision&&selection()?.id===id&&
+      state.version===version&&state.hash===hash&&state.conflicts?.some(c=>c.id===conflict.id)
+    for(let n=0;n<40&&current();n++){
+      if(!working&&!loading&&bridge.ready()){
+        await sync(true,{id:conflict.id,side,version,hash})
+        if(!current())return
+      }
+      await new Promise(resolve=>setTimeout(resolve,125))
+    }
+    if(current()){
+      state.error='동기화가 진행 중입니다. 완료 후 기준을 다시 선택하세요.'
+      paint()
+    }
   }
   async function sync(force=false,decision){
     if(working||loading||!bridge.ready())return

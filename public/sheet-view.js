@@ -3,6 +3,7 @@
 class SheetView {
   constructor(grid){
     this.g=grid
+    this.rows=new SheetRows(this)
     this.zoom=1
     this.positions=new Map()
     this.calls=new Map()
@@ -63,6 +64,7 @@ class SheetView {
       g.recovery?'<b>외부 변경이 있어 임시 사본으로 열었습니다.</b>':'<span>셀을 눌러 입력 · Enter 아래로 · Tab 오른쪽으로</span>'}
       ${p.limited?'<span>일부 서식은 기본 모양으로 표시됩니다.</span>':''}
       <span id="sh-hint" role="status"></span></div>
+      <div id="sh-rows" aria-label="시트별 입력 항목"></div><dialog id="sh-picker" aria-label="입력 항목 선택"></dialog>
       <div id="sh-window" tabindex="0" role="grid" aria-label="${esc(active)}" aria-rowcount="${p.rowCount}" aria-colcount="${p.colCount}"><div id="sh-canvas">
         <div id="sh-cells"></div><div id="sh-head"></div><div id="sh-left"></div><div class="sh-corner"></div>
         <textarea id="sh-edit" hidden rows="1" autocomplete="off" spellcheck="false"></textarea>
@@ -140,6 +142,8 @@ class SheetView {
     this.body.style.zoom=this.zoom
     const pos=this.positions.get(p.name)
     this.addr=pos?.addr||'A1'
+    this.rows.mount()
+    this.rows.highlight()
     this.layout()
     this.mode(!!this.tools)
     if(!this.tools){
@@ -213,7 +217,7 @@ class SheetView {
       return x
     }
     this.x=axis(p.colCount,p.cols,p.hiddenCols,76,46,1500)
-    this.y=axis(p.rowCount,p.rows,p.hiddenRows,22,25,600)
+    this.y=axis(p.rowCount,p.rows,p.hiddenRows.filter(i=>!this.rows.shown.has(i+1)),22,25,600)
     this.body.style.width=this.x.at(-1)+'px'
     this.body.style.height=this.y.at(-1)+'px'
     this.spans=new Map()
@@ -221,6 +225,7 @@ class SheetView {
   }
   toggle(){
     const top=this.index(this.y,this.win.scrollTop/this.zoom+25)
+    if(this.showHidden)this.rows.shown.clear()
     this.showHidden=!this.showHidden
     const btn=$('sh-hidden')
     btn.textContent=this.showHidden?'원래 숨김 적용':'숨긴 행·열 보기'
@@ -330,6 +335,7 @@ class SheetView {
       this.body.querySelector(`[data-addr="${addr}"]`)?.classList.add('sh-focus')
     }
     this.addr=addr
+    this.rows.highlight()
     const item=this.p.cells[addr]
     $('sh-address').value=addr
     $('sh-value').value=item?.f?'='+item.f:this.p.preview?item?.w??'':this.field(addr).value
@@ -345,7 +351,11 @@ class SheetView {
       this.p.colCount=Math.max(this.p.colCount,c+1)
       this.layout()
     }
-    if(this.y[r]===this.y[r+1]||this.x[c]===this.x[c+1])this.toggle()
+    if(this.y[r]===this.y[r+1]){
+      this.rows.shown.add(r+1)
+      this.layout()
+    }
+    if(this.x[c]===this.x[c+1])this.toggle()
     const span=this.p.merges.find(({s,e})=>r>=s.r&&r<=e.r&&c>=s.c&&c<=e.c)
     if(span)addr=this.addrOf(span.s.r,span.s.c)
     const move=(arr,i,offset,size,first)=>{
@@ -409,6 +419,9 @@ class SheetView {
         this.blocks=new Set(this.p.blocks||[])
         this.pendingBlocks.clear()
         this.needsPaint=true
+        this.rows.mount()
+        this.rows.highlight()
+        this.layout()
         this.draw()
       }
       return true

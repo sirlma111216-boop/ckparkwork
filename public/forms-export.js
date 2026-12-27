@@ -69,6 +69,24 @@ const FormExport=(()=>{
     const protection=one(doc,'sheetProtection')
     if(protection&&!['false','0'].includes(get(protection,'sheet')))throw Error('보호된 시트는 변경하지 않습니다. 편집 가능한 양식을 선택하세요.')
   }
+  function setRowVisibility(doc,plan){
+    // Only the form model can distinguish transaction slots from headings or totals.
+    // Keep heights, styles, outlines and all cells on both hidden and visible rows.
+    const table=one(doc,'sheetData')
+    const rows=Array.from(table.children)
+    let i=0
+    for(const r of [...plan.keys()].sort((a,b)=>a-b)){
+      while(i<rows.length&&+get(rows[i],'r')<r)i++
+      let row=rows[i]
+      if(!row||+get(row,'r')!==r){
+        if(!plan.get(r))continue
+        row=element(table,'row',{r})
+        table.insertBefore(row,rows[i]||null)
+      }
+      if(plan.get(r))row.setAttribute('hidden','1')
+      else row.removeAttribute('hidden')
+    }
+  }
   function resetTransactions(doc,addresses){
     // Only invoked for the newly cloned worksheet. All cell styles stay put.
     editable(doc)
@@ -177,7 +195,7 @@ const FormExport=(()=>{
     sheetList.push({name:dst,node,path:dest,rel})
     return doc
   }
-  async function create(file,{edits,sheet,copyTo,formulaCache,clearOnCopy}){
+  async function create(file,{edits=[],sheet,copyTo,formulaCache,formulaCaches=[],clearOnCopy,rowVisibility=[]}){
     if(/\.xls$/i.test(file.name))return new Promise((resolve,reject)=>{
       const worker=new Worker('forms-xls.js')
       const timer=setTimeout(()=>finish(),60000)
@@ -188,7 +206,7 @@ const FormExport=(()=>{
       }
       worker.onmessage=e=>finish(e.data)
       worker.onerror=()=>finish()
-      worker.postMessage({file,edits,copyTo})
+      worker.postMessage({file,edits,copyTo,rowVisibility})
     })
     if(!/\.(xlsx|xlsm)$/i.test(file.name))throw Error('작성 양식은 XLSX 또는 XLSM 파일이 필요합니다.')
     const pkg=OfficePackage.open(new Uint8Array(await file.arrayBuffer()))
@@ -207,16 +225,35 @@ const FormExport=(()=>{
       resetTransactions(doc,clearOnCopy||[])
       changed.set(copyTo,doc)
     }
-    for(const item of edits){
-      const name=copyTo&&item.sheet===sheet?copyTo:item.sheet
+    const target=name=>copyTo&&name===sheet?copyTo:name
+    async function editDoc(name){
+      if(changed.has(name))return changed.get(name)
       const info=list.find(t=>t.name===name)
       if(!info)throw Error('원본에서 대상 시트를 찾지 못했습니다.')
-      if(!changed.has(name))changed.set(name,parse(await pkg.text(info.path)))
-      const doc=changed.get(name)
+      const doc=parse(await pkg.text(info.path))
       editable(doc)
-      setValue(doc,item)
+      changed.set(name,doc)
+      return doc
     }
+    for(const item of edits)setValue(await editDoc(target(item.sheet)),item)
+    const plans=new Map()
+    for(const item of rowVisibility){
+      const name=target(item.sheet)
+      for(const hidden of [false,true])for(const r of (hidden?item.hide:item.show)||[]){
+        if(!Number.isInteger(r)||r<1||r>1048576)throw Error('유효하지 않은 행 위치입니다.')
+        if(!plans.has(name))plans.set(name,new Map())
+        const plan=plans.get(name)
+        if(plan.has(r)&&plan.get(r)!==hidden)throw Error('같은 행을 동시에 표시하고 숨길 수 없습니다.')
+        plan.set(r,hidden)
+      }
+    }
+    for(const [name,plan] of plans)setRowVisibility(await editDoc(name),plan)
     const active=copyTo||sheet
+    // Ignore cache entries for sheets outside this edit, even if later selected.
+    for(const item of formulaCaches){
+      const name=target(item.sheet)
+      if(changed.has(name))cacheTotals(changed.get(name),item.values)
+    }
     if(formulaCache&&changed.has(active))cacheTotals(changed.get(active),formulaCache)
     const index=list.findIndex(t=>t.name===active&&!['hidden','veryHidden'].includes(get(t.node,'state')))
     if(index>=0){

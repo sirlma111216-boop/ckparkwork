@@ -2,7 +2,7 @@
 self.FormDrivers=Object.create(null)
 let primary
 importScripts('vendor/xlsx.full.min.js','excel-match.js','forms-package.js','forms-daily.js','forms-fees.js','forms-settle.js')
-importScripts('sheet-calc.js','sheet-style.js','sheet-model.js')
+importScripts('sheet-calc.js','sheet-style.js','sheet-model.js','sheet-blocks.js','sheet-items.js')
 
 // Reference workbooks remain in this worker. Project the active sheet locally.
 const cache=new WeakMap(),extract=ExcelMatch.extract
@@ -72,7 +72,8 @@ function render(job){
     return {sheet,addr,type,locked:guarded(ws,addr,copyNumber),original:display(c?.v),value:display(value(sheet,addr)),
       suggest:suggest==null?undefined:display(suggest),reason:reason||'',formula:!copyNumber&&!!(c?.f||c?.F)}
   }
-  const ctx={...current,sheet:job.sheet,edits:job.edits,cell,value}
+  const period=!job.sheet&&(code==='workbook'||current.kind==='careWork')?SheetItems.periodSheet(wb,current.day):''
+  const ctx={...current,sheet:job.sheet||period,edits:job.edits,cell,value}
   let model
   try{model=FormDrivers[code](ctx)}catch(e){
     // A valid workbook may not be a supported automation template.
@@ -149,6 +150,16 @@ self.onmessage=async({data:job})=>{
         model.paper.name=model.sheet
         for(const s of model.sections)for(const row of s.rows)for(const c of row)if(c?.addr)c.locked=true
       }
+    }
+    if(!model.paper.readOnly){
+      let groups=[]
+      try{groups=SheetBlocks.detect(current.wb,model,current.code,current.kind)}catch{
+        model.notes.push('입력 범위를 자동으로 찾지 못했습니다. 원본 양식에서 범위를 지정하세요.')
+      }
+      const custom=SheetItems.custom(current.wb.Sheets[model.sheet],job.ranges?.[model.sheet],current.legacy)
+      SheetItems.prepare(current.wb,model,job.edits,[...groups,...custom],current.legacy)
+      if(!current.legacy&&!model.copyTo&&current.kind==='monthly')
+        model.formulaCaches=SheetItems.totals(current.wb,model,job.edits)
     }
     postMessage({model})
   }catch(error){

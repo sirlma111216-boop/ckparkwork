@@ -9,12 +9,13 @@ class FormGrid {
       const timeout=setTimeout(()=>{this.worker.terminate();reject(Error('분석 시간이 초과됐습니다. 자료 선택 화면으로 돌아가 참고 장부를 줄여 주세요.'))},120000)
       this.worker.onmessage=({data})=>{if(data.token)return;clearTimeout(timeout);if(data.error)reject(Error(data.error));else resolve(data.model)}
       this.worker.onerror=()=>{clearTimeout(timeout);reject(Error('작성 도구를 불러오지 못했습니다. 화면을 새로고침하세요.'))}
-      this.worker.postMessage({...initial,preview:this.preview||'',sheet:this.sheet||'',manual:this.manual,edits:Array.from(this.edits.values())})
+      this.worker.postMessage({...initial,preview:this.preview||'',sheet:this.sheet||'',manual:this.manual,ranges:this.view.rows.ranges,edits:Array.from(this.edits.values())})
     })
   }
   async open(input,draftId,draft,title){
     this.input=input;this.draftId=draftId;this.title=title
     this.sheet=input.startSheet
+    await this.view.rows.load()
     if(draft){
       this.edits=new Map(draft.changes)
       this.sheet=draft.sheet
@@ -115,7 +116,7 @@ class FormGrid {
     if(this.auto)this.auto.status(this.auto.message)
   }
   changes(m=this.model,edits=[...this.edits.values()]){
-    return {edits,sheet:m.sheet,copyTo:m.copyTo,formulaCache:m.formulaCache,clearOnCopy:m.clearOnCopy}
+    return {edits,sheet:m.sheet,copyTo:m.copyTo,formulaCache:m.formulaCache,clearOnCopy:m.clearOnCopy,rowVisibility:m.rowVisibility,formulaCaches:m.formulaCaches}
   }
   paint(){
     this.view.remember()

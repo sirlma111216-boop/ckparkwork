@@ -98,7 +98,51 @@ function patchBoxes(data,stream,src,patches){
   }
   return data
 }
-async function writeLegacy(file,edits,copyTo){
+function applyRowVisibility(records,sheets,plans){
+  const pending=new Map()
+  for(const {sheet,show=[],hide=[]} of plans){
+    for(const hidden of [true,false])for(const r of hidden?hide:show){
+      check(Number.isInteger(r)&&r>=1&&r<=65536)
+      if(!pending.has(sheet))pending.set(sheet,new Map())
+      const rows=pending.get(sheet)
+      check(!rows.has(r)||rows.get(r)===hidden)
+      rows.set(r,hidden)
+    }
+  }
+  if(!pending.size)return false
+  let changed=false
+  const stack=[]
+  for(const {t,b,pos} of records){
+    if(t===0x809){
+      const name=sheets.get(pos)
+      stack.push(pending.has(name)&&get16(b,6)===0x10?{name,rows:pending.get(name)}:null)
+      continue
+    }
+    const scope=stack[stack.length-1]
+    if(t===0x0a)stack.pop()
+    if(!scope)continue
+    const {name,rows}=scope
+    if(t===0x12&&get16(b,4))throw Error('protected')
+    if(t===0x225)scope.defaultHidden=!!(get16(b,4)&2)
+    if(t===0x208){
+      check(b.length===20)
+      const r=get16(b,4)+1
+      if(!rows.has(r))continue
+      // BIFF8 ROW.fDyZero is one bit. Do not overwrite the height, outline or XF.
+      const next=rows.get(r)?b[16]|0x20:b[16]&~0x20
+      if(next!==b[16]){b[16]=next;changed=true}
+      rows.delete(r)
+    }
+    if(t===0x0a){
+      // An omitted ROW inherits the default. Never invent row blocks or DBCELL offsets.
+      for(const hidden of rows.values())if(hidden!==!!scope.defaultHidden)throw Error('row')
+      pending.delete(name)
+    }
+  }
+  check(!pending.size)
+  return changed
+}
+async function writeLegacy(file,edits=[],copyTo,rowVisibility=[]){
   if(copyTo)throw Error('copy')
   const data=new Uint8Array(await file.arrayBuffer())
   const cfb=XLSX.CFB.read(data,{type:'array'})
@@ -126,9 +170,10 @@ async function writeLegacy(file,edits,copyTo){
     records.push({t,b,pos})
     pos+=b.length
   }
-  if(!edits.length)return verifiedLegacy(data,edits)
+  const rowsChanged=applyRowVisibility(records,sheets,rowVisibility)
+  if(!edits.length&&!rowsChanged)return verifiedLegacy(data,edits)
   const isBox=v=>v==='□'||v==='☑'
-  const boxes=edits.every(e=>isBox(e.raw))
+  const boxes=edits.length>0&&edits.every(e=>isBox(e.raw))
   const boxIds=new Map(),sources=new Set(),patches=[]
   if(boxes){
     check(sst)
@@ -183,7 +228,7 @@ async function writeLegacy(file,edits,copyTo){
     if(t===0x0a)sheet=''
     if(!sheet)continue
     if(t===0x12&&get16(b,4))protectedSheet=true
-    if(t===0x5f&&!boxes)set16(b,4,1)
+    if(t===0x5f&&!boxes&&edits.length)set16(b,4,1)
     if(!editable.has(t))continue
     const row=get16(b,4),col=get16(b,6),multi=t===0xbe||t===0xbd
     const last=multi?get16(b,b.length-2):col
@@ -215,7 +260,7 @@ async function writeLegacy(file,edits,copyTo){
     rec.out=join(group)
   }
   if(changes.size)throw Error('position')
-  if(boxes&&!strings.length&&stream.storage==='fat'&&!get32(data,72)){
+  if(boxes&&!rowsChanged&&!strings.length&&stream.storage==='fat'&&!get32(data,72)){
     return verifiedLegacy(patchBoxes(data,stream,src,patches),edits)
   }
   if(sst){
@@ -266,9 +311,11 @@ function verifiedLegacy(result,edits){
   return new Blob([new Uint8Array(result)],{type:'application/vnd.ms-excel'})
 }
 self.onmessage=async({data})=>{
-  try{postMessage({blob:await writeLegacy(data.file,data.edits,data.copyTo)})}
+  try{postMessage({blob:await writeLegacy(data.file,data.edits,data.copyTo,data.rowVisibility)})}
   catch(err){
     const msg=err.message==='copy'?'구형 XLS에서는 시트 복제를 지원하지 않습니다.':
+      err.message==='row'?'구형 XLS에 해당 행의 표시 설정이 없어 변경할 수 없습니다.':
+      err.message==='protected'?'보호된 시트는 변경할 수 없습니다.':
       err.message==='position'?'원본에 없는 셀이거나 수식으로 보호된 칸이 포함되어 있습니다.':'이 XLS 문서는 형식을 안전하게 유지하기 어렵습니다.'
     postMessage({error:msg+' Excel에서 XLSX 사본으로 저장한 뒤 선택해 주세요.'})
   }

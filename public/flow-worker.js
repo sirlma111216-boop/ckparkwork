@@ -3,7 +3,7 @@
 // detail rows for both destinations. No workbook travels over the network.
 self.FormDrivers=Object.create(null)
 importScripts('vendor/xlsx.full.min.js','excel-match.js','forms-package.js','forms-daily.js',
-  'flow-source.js','flow-report.js','flow-monthly.js')
+  'sheet-calc.js','sheet-items.js','flow-source.js','flow-report.js','flow-monthly.js')
 let source
 let editedRows
 async function readBook(file){
@@ -46,6 +46,11 @@ self.onmessage=async({data:job})=>{
     if(!source?.valid||source.day!==day)throw Error('source')
     const planner=kind==='report'?FlowReport:FlowMonthly
     const plan=planner.plan({wb,day,previous,sourceDay:day,source:projection(kind,previous)})
+    if(plan.valid&&plan.edits.length){
+      SheetItems.prepare(wb,plan,plan.edits,plan.rowGroups)
+      if(kind==='monthly')plan.formulaCaches=SheetItems.totals(wb,plan,plan.edits)
+    }
+    delete plan.rowGroups
     postMessage({result:plan})
   }catch{
     postMessage({error:'연결 장부를 읽지 못했습니다. 암호, 시트와 양식을 확인하세요.'})

@@ -1,6 +1,6 @@
 'use strict'
 // Read-only, local compatibility audit. Emits counts, never document names or values.
-// Run: node tests/sheet-census.cjs <directory> [parallelism] [--project]
+// Run: node tests/sheet-census.cjs <directory> [parallelism] [--project] [--items]
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm')
 const {Worker,isMainThread,parentPort,workerData}=require('node:worker_threads')
 const lib=name=>fs.readFileSync(path.join(__dirname,'../public',name),'utf8')
@@ -83,6 +83,26 @@ async function inspect(files,root,project){
   require('../public/excel-classify.js')
   const OfficePackage=vm.runInThisContext(lib('forms-package.js')+'\nOfficePackage')
   const stats={extensions:{},types:{},categories:{},sheets:{},formats:{}}
+  let itemCheck
+  if(workerData.items){
+    stats.items={}
+    stats.byKind={}
+    const context=vm.createContext({XLSX:X,TextDecoder,TextEncoder})
+    context.self=context
+    context.importScripts=(...scripts)=>{
+      for(const f of scripts)if(!f.startsWith('vendor/'))vm.runInContext(lib(f),context)
+    }
+    vm.runInContext(lib('forms-worker.js'),context)
+    context.importScripts('forms-pay.js','forms-tax.js')
+    itemCheck=vm.runInContext(`(input)=>{
+      current=input
+      const model=render({sheet:input.sheet,edits:[],manual:[]})
+      const groups=SheetBlocks.detect(input.wb,model,input.code,input.kind)
+      model.paper={hiddenRows:[]}
+      SheetItems.prepare(input.wb,model,[],groups,input.legacy)
+      return model.paper.groups.length
+    }`,context)
+  }
   if(project){
     for(const name of ['sheet-style','sheet-calc','sheet-model'])require('../public/'+name+'.js')
     stats.projection={success:0,failed:0,limited:0,approvals:0,files:0}
@@ -113,18 +133,32 @@ async function inspect(files,root,project){
       const wb=X.read(bytes,{type:'array',cellFormula:true,cellDates:false,cellNF:true,cellText:true,cellStyles:true,cellHTML:false,bookVBA:false})
       if(!wb.SheetNames.length)throw Error('empty')
       stage='inspect'
-      const {kind}=ExcelClassify.classify(wb,path.relative(root,file),'2000-01')
+      const {kind,ym,g}=ExcelClassify.classify(wb,path.relative(root,file),'2000-01')
       const current={wb,legacy:biff}
       if(project){
         try{current.styles=await SheetStyle.open(bytes,wb)}
         catch{count(stats.projection,'styleOpenErrors')}
       }
-      let success=true
+      let success=true,detected=false
       for(const [index,name] of wb.SheetNames.entries()){
         sheetStats(wb.Sheets[name],wb.Workbook?.Sheets?.[index]?.Hidden,X,stats.sheets)
+        if(itemCheck){
+          const ws=wb.Sheets[name]
+          const code=({ledger:'ledger',report:'report',careWork:'care',carePay:'care',card:'card',tax:'tax',transfer:'transfer',payroll:'payroll',feeDetail:'fees',feeTotal:'fees',pension:'pension'})[kind]||'workbook'
+          if(wb.Workbook?.Sheets?.[index]?.Hidden||ws['!protect'])count(stats.items,'hiddenOrProtected')
+          else try{
+            const raw=ws[code==='report'?'E5':'D3']?.v
+            const day=['report','ledger'].includes(code)&&Number.isFinite(raw)&&raw>30000&&raw<100000?
+              new Date((Math.floor(raw)+(wb.Workbook?.WBProps?.date1904?1462:0)-25569)*86400000).toISOString().slice(0,10):ym+'-01'
+            const n=itemCheck({...current,day,g,ym:day.slice(0,7),sheet:name,code,kind,sources:{}})
+            count(stats.items,'checked')
+            if(n){count(stats.items,'withBlocks');detected=true}
+          }catch{count(stats.items,'failed')}
+        }
         if(project&&!await projection(current,name,stats.projection))success=false
       }
       if(project&&success)count(stats.projection,'files')
+      if(detected){count(stats.items,'filesWithBlocks');count(stats.byKind,kind)}
       count(stats.categories,kind)
       count(stats.types,zip?'ooxml':'biff')
       max(stats.sheets,'maxTabs',wb.SheetNames.length)
@@ -142,7 +176,7 @@ async function main(root,n,project){
   let next=500
   console.log('Files',files.length)
   await Promise.all(progress.map((_,id)=>new Promise((resolve,reject)=>{
-    const worker=new Worker(__filename,{workerData:{root,project,files:files.filter((_,i)=>i%parallel===id)}})
+    const worker=new Worker(__filename,{workerData:{root,project,items:process.argv.includes('--items'),files:files.filter((_,i)=>i%parallel===id)}})
     worker.on('message',message=>{
       if('progress' in message){
         progress[id]=message.progress
@@ -166,9 +200,10 @@ async function main(root,n,project){
   })))
   console.log(JSON.stringify(totals,null,2))
   if(Object.values(totals.types).reduce((a,b)=>a+b,0)!==files.length)throw Error('incomplete')
+  if(totals.items?.failed)throw Error('items')
   if(project&&(totals.projection.failed||totals.projection.success!==(totals.sheets.sheets||0)))throw Error('projection')
 }
-const args=process.argv.slice(2).filter(k=>k!=='--project')
+const args=process.argv.slice(2).filter(k=>!['--project','--items'].includes(k))
 if(!isMainThread)inspect(workerData.files,workerData.root,workerData.project).then(stats=>parentPort.postMessage(stats))
 else if(require.main===module&&args.length)main(path.resolve(args[0]),args[1],process.argv.includes('--project')).catch(()=>{
   console.error('Incomplete audit. Check directory access and available memory.')

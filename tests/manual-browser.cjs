@@ -98,7 +98,10 @@ run(async({p,tab,writes,valid,width})=>{
   await p.evaluate(k=>{stepProgress(k,2);save()},key)
   await waitStatus('양쪽에서')
   assert.equal(await p.evaluate(k=>db.progress[k],key),2)
+  // Simulate a brief overlap with a folder scan. A click must not be lost.
+  await p.evaluate(()=>{window.excelBusy=true})
   await p.locator('.mc-conflict button').last().click()
+  await p.evaluate(()=>{window.excelBusy=false})
   await progress(4)
   await waitStatus('자동 동기화')
   await writeFile(fixture(false,ext))

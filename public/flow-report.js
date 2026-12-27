@@ -262,7 +262,7 @@
     const calc=model()
     if(calc.copyTo!==initial.copyTo||calc.sheet!==sheet)return stop('반영 중 보고서의 시트가 변경되어 중단했습니다.')
     const output=[...writes].filter(([addr,raw])=>initial.copyTo||!same(ws[addr]?.v,raw)).map(([addr,raw])=>({sheet,addr,raw}))
-    return {valid:true,sheet,copyTo:initial.copyTo,clearOnCopy:initial.clearOnCopy,formulaCache:calc.formulaCache,
+    return {valid:true,sheet,copyTo:initial.copyTo,clearOnCopy:initial.clearOnCopy,formulaCache:calc.formulaCache,rowGroups:calc.rowGroups,
       edits:output,records,issues,notes,matched}
   }
   self.FlowReport={plan}

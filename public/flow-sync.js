@@ -40,12 +40,13 @@ class FlowSync {
     if(!el)return
     const open=el.querySelector('details')?.open??this.open
     const last=this.last,errors=[...(last?.issues||[])],notes=[...(last?.notes||[])]
-    const details=[],labels=[]
+    const details=[],labels=[],missing=[]
     let count=0,needs=false
     for(const [k,title] of Object.entries(this.targets)){
       const {list,row,off,message}=this.choose(k),choice=this.prefs[k]||''
       const result=row&&last?.results?.[k]?.id===row.id?last.results[k]:null
       if(!off&&!row&&list.length)needs=true
+      if(!off&&!row&&!list.length)missing.push(title)
       if(row)count++
       if(result){
         errors.push(...result.issues.map(t=>title+' · '+t))
@@ -70,7 +71,7 @@ class FlowSync {
       </details>`
     const foot=this.grid.root.querySelector('#flow-foot')
     if(foot){
-      foot.textContent=warn||this.busy?' · 연관 장부 '+note:''
+      foot.textContent=(warn||this.busy?' · 연관 장부 '+note:'')+(missing.length?' · '+missing.join(', ')+' 해당 월 파일 없음':'')
       foot.classList.toggle('late',!!warn)
     }
     el.querySelector('details').ontoggle=e=>this.open=e.target.open

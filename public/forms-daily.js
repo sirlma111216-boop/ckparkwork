@@ -9,6 +9,21 @@
   const number = v => numeric(v) ? Number(clean(v).replace(/[,원]/g,'')) : 0
   const range = (first,last) => Array.from({length:Math.max(0,last-first+1)},(_,i)=>first+i)
   const sum = (a,fn) => a.reduce((n,r)=>n+fn(r),0)
+  // A hidden template line can still contain yesterday's payer, a date, or
+  // even an old settlement. Repetition across tabs is not proof of a label.
+  // Keep only generic item names, never arbitrary text surrounding them.
+  const paymentType=/병원비현금수입|간병비현금수입|양방현금수입|한방현금수입|외래정산|중간정산|중도금|퇴원정산|간병비/
+  const fixedIncome=new Set((
+    '병원비계좌수입 계좌병원비 계좌병원비수입 병원비계좌입금 병원비현금수입 현금병원비 현금병원비수입 병원비현금입금 '+
+    '카드수입 카드입금 카드매출 간병비 간병료 간병비수입 간병료수입 기타 기타수입 예금이자 결산이자 퇴직연금 '+
+    '산재진료비 의료급여채권외 국민건강채권외 장애인채권외 장기요양채권 산재외래 건강보험 의료급여 '+
+    '보호건생비 장애인수입 보훈 보건소 지역보건 건생비채권 장기의료채권 채용지원금 국고보조금 근로복지공단 국민연금공단'
+  ).split(' '))
+  const fixedDetails=new Set((
+    '국민건강초심 국민건강재심 의료급여초심 의료급여재심 의료급여건생비 장애인채권 산재보험수입 산재진료비 자동차보험 '+
+    '백신접종비 건강검진비 손실보상금 퇴직연금환급금 장애인고용지원금 여성인턴제지원금 단축근로지원금 일자리지원금 '+
+    '채용지원금 방역지원사업보조금 육아휴직대체인력지원금 근로시간단축지원금 고용촉진장려금 고용장려금'
+  ).split(' '))
   const ymd = d => d.toISOString().slice(0,10)
   function dateOf(v,book) {
     const x = clean(v)
@@ -152,7 +167,7 @@
     const dest=monthly?ym.replace('-','.'):collision?day.replaceAll('-','.'):md
     const sheet=ctx.sheet||exact?.sheet||prev?.sheet||found[0]?.sheet||wb.SheetNames[0]
     const s=wb.Sheets[sheet]
-    const out={sheet,notes:[],issues:[],stats:[],sections:[]}
+    const out={sheet,notes:[],issues:[],stats:[],sections:[],rowGroups:[]}
     const unsupported=msg=>{out.issues.push(msg);return out}
     if(!s)return unsupported('선택한 양식 시트가 없습니다.')
     if(exact&&sheet!==exact.sheet)
@@ -168,6 +183,9 @@
     const preparingCopy=copy&&!ctx.edits?.length
     const val=a=>ctx.value(sheet,a),num=a=>number(val(a))
     const fields=(title,columns,rows,description)=>{if(rows.length)out.sections.push({title,columns,rows,description})}
+    function group(role,title,rows,key,inputs,focus){
+      out.rowGroups.push({role,title,rows,keys:[key],inputs:[...inputs],focus})
+    }
     const oldFormula=[],clearOnCopy=new Set()
     const fixedAmount=a=>!!s[a]?.f&&!s[a].F&&/^[\d()+\-*/., ]+$/.test(s[a].f)
     function field(a,type='text',suggest,reason,clear=copy){
@@ -187,13 +205,16 @@
       if(oldFormula.length)out.issues.push('이전 거래 금액을 숫자 수식으로 입력한 '+oldFormula.slice(0,10).join(', ')+' 등은 새 시트에서 비웁니다. 셀을 참조하는 잠긴 수식은 유지합니다.')
       out.issues=[...new Set(out.issues)]
       if(out.sections.length){
+        // Locked amounts still count as transactions on an existing sheet.
+        // The picker checks the actual field lock before offering a free slot.
+        out.rowGroups=out.rowGroups.filter(g=>g.rows.length)
         if(copy)out.clearOnCopy=[...clearOnCopy]
         const edited=new Set((ctx.edits||[]).filter(e=>!e.sheet||e.sheet===sheet).map(e=>e.addr))
         out.formulaCache=dailyCache(s,a=>clearOnCopy.has(a)&&!edited.has(a)?'':val(a),clearOnCopy)
       }
       return out
     }
-    const helpers={out,s,ctx,day,ym,sources,sheet,copy,found,prev,field,fields,val,num,canFill:a=>!s[a]?.f||copy&&fixedAmount(a)}
+    const helpers={out,s,ctx,day,ym,sources,sheet,copy,found,prev,field,fields,group,val,num,canFill:a=>!s[a]?.f||copy&&fixedAmount(a)}
     if(monthly){
       monthlyLedger(helpers)
     }else{
@@ -215,8 +236,12 @@
   function hospitalLedger(h,data) {
     const {s,day,out,field,fields,num,sources,copy}=h
     const sums=totals(s,'G').filter(x=>x.first>=18)
-    const [income,moving,pay,transfer]=sums
-    if(!income||!pay||!rowOf(s,'A',/지출내역/)){
+    const heading=rowOf(s,'A',/지출내역/)
+    const left=sums.filter(t=>t.total<heading),right=sums.filter(t=>t.first>heading)
+    const [income,moving]=left,[pay,transfer]=right
+    if(!income||!pay||left.length>2||right.length>2||left.length+right.length!==sums.length||
+        moving?.first<=income.last||transfer?.first<=pay.last||
+        [income,pay].some(t=>/대체|이체/.test(text(s,'A'+t.total)))){
       out.issues.push('수입·지출 합계 범위를 찾지 못했습니다. 금액을 제안하지 않습니다.')
       return
     }
@@ -225,6 +250,8 @@
     const subtotal=range(6,15).find(i=>/예금계|^총계/.test(text(s,'A'+i))&&s['E'+i]?.f)||15
     const accounts=range(5,subtotal-1).filter(i=>text(s,'A'+i))
     const accountTag=i=>text(s,'A'+i).split('(')[0]
+    const accountNames=new Set(accounts.flatMap(i=>[text(s,'A'+i),accountTag(i)]))
+    const accountField=i=>field('A'+i,'text',undefined,undefined,!accountNames.has(text(s,'A'+i)))
     const receiptRows=range(income.first,income.last)
     const assigned=new Map(),suggestions=new Map()
     const bankDesc=['외래정산','중간정산','중도금','퇴원정산','간병비']
@@ -296,32 +323,45 @@
     }
     if(outItems.length>room.length)out.issues.push('지출 기입 한도를 '+(outItems.length-room.length)+'건 초과했습니다. 엑셀에서 추가하세요.')
     const byRow=new Map(room.map((i,k)=>[i,outItems[k]]))
-    fields('지출 명세',['행','계정','과목','거래처','내역','금액','계좌','비고'],entryRows.map(i=>{
+    h.group('income','수입내역',receiptRows,'G','ABDGH','B')
+    if(moving)h.group('moveIn','예금대체 입금',range(Math.max(income.total+1,moving.first),moving.last),'G','ABGH','B')
+    h.group('expense','지출내역',entryRows,'G','ABDEGHJ','B')
+    if(transfer)h.group('moveOut','예금대체 출금',range(Math.max(pay.total+1,transfer.first),transfer.last),'G','ABGH','B')
+    // Some copies have a few spare lines outside SUM. Reset stale values
+    // there as well, but never allocate a new transaction to those lines.
+    const spare=range(pay.last+1,pay.total-1).filter(i=>['A','B','D','E','G','H','J'].some(c=>filled(s[c+i]?.v)))
+    const expenseColumns=['행','계정','과목','거래처','내역','금액','계좌','비고']
+    const expenseLine=i=>{
       const x=byRow.get(i),why='당일 수입지출 장부'
       return [i,field('A'+i),field('B'+i,'text',x?.[0],why),field('D'+i,'text',x?.[1],why),
         field('E'+i,'text',x?.[2],why),field('G'+i,'number',x?.[3],why),field('H'+i),field('J'+i)]
-    }),'입력한 거래를 상단 계정별 지출과 맞춰 주세요. 원본의 집계 수식에 포함된 행입니다.')
+    }
+    fields('지출 명세',expenseColumns,entryRows.map(expenseLine),'입력한 거래를 상단 계정별 지출과 맞춰 주세요. 원본의 집계 수식에 포함된 행입니다.')
+    fields('지출 합계 제외 행',expenseColumns,spare.map(expenseLine),'원본 합계 범위 밖의 행입니다. 지출 명세 안에 입력하세요.')
     fields('수입 명세',['행','계정','내역','세부','금액','비고'],receiptRows.map(i=>{
       const pair=assigned.get(i),old=text(s,'B'+i)
-      const replaced=copy&&(/정산|간병비|현금수입|중도금/.test(old)||/^\d+[/.-]/.test(old))
-      const category=replaced?old.match(/외래정산|중간정산|중도금|퇴원정산|간병비현금수입|병원비현금수입|간병비/)?.[0]:undefined
-      const desc=field('B'+i,'text',pair?.[0]||category,'수납 구분',replaced)
+      const replaced=copy&&!fixedIncome.has(old)
+      const category=replaced?old.match(paymentType)?.[0]:undefined
+      const desc=field('B'+i,'text',pair?.[0]||(h.ctx.edits?.length?undefined:category),'수납 구분',replaced)
       if(category)desc.copyDefault=category
-      return [i,label(s,'A'+i),desc,field('D'+i,'text',undefined,undefined,false),
+      return [i,accountField(i),desc,field('D'+i,'text',undefined,undefined,!fixedDetails.has(text(s,'D'+i))),
         field('G'+i,'number',pair?.[1],'당일 수납 분류'),field('H'+i)]
     }),'이전 장부의 계정과 거래 항목을 검토하세요. 수납자명 대신 날짜와 정산 구분을 제안합니다.')
     const transfers=[]
-    const append=(start,end,side)=>{
-      for(let i=start;i<=end;i++)if(!s['G'+i]?.f||!text(s,'A'+i).includes('총계'))
-        transfers.push([side,i,label(s,'A'+i),field('B'+i,'text',undefined,undefined,false),field('G'+i,'number'),field('H'+i)])
+    const append=(start,block,side)=>{
+      for(let i=start;i<block.total;i++)if(!s['G'+i]?.f||!text(s,'A'+i).includes('총계')){
+        const counted=i>=block.first&&i<=block.last
+        transfers.push([counted?side:side+' (합계 제외)',i,counted?accountField(i):field('A'+i),
+          field('B'+i),field('G'+i,'number'),field('H'+i)])
+      }
     }
-    if(moving)append(moving.first,moving.total-1,'입금')
-    if(transfer)append(pay.total+1,transfer.total-1,'출금')
+    if(moving)append(income.total+1,moving,'입금')
+    if(transfer)append(pay.total+1,transfer,'출금')
     fields('계좌 간 이동',['구분','행','계정','내역','금액','비고'],transfers,'각 계좌의 입출금과 별도 합계 수식에 맞춰 입력하세요.')
     const total=c=>sum(accounts,i=>num(c+i))
     const incomeDetail=sum(receiptRows,i=>num('G'+i)), payDetail=sum(entryRows,i=>num('G'+i))
-    const transfersIn=moving?sum(range(moving.first,moving.last),i=>num('G'+i)):0
-    const transfersOut=transfer?sum(range(transfer.first,transfer.last),i=>num('G'+i)):0
+    const transfersIn=moving?sum(range(Math.max(income.total+1,moving.first),moving.last),i=>num('G'+i)):0
+    const transfersOut=transfer?sum(range(Math.max(pay.total+1,transfer.first),transfer.last),i=>num('G'+i)):0
     if(total('E')!==incomeDetail+transfersIn)out.issues.push('상단 수입과 수입명세·계좌이동 입금 합계가 다릅니다.')
     if(total('F')!==payDetail+transfersOut)out.issues.push('상단 지출과 지출명세·계좌이동 출금 합계가 다릅니다.')
     if(transfersIn!==transfersOut)out.issues.push('계좌 간 이체 입금과 출금 합계를 맞춰 주세요.')
@@ -334,7 +374,7 @@
     const {s,day,sources,copy,field,fields,num,out}=h
     const [inc,exp]=totals(s,'D').filter(t=>t.first>=15)
     const card=totals(s,'E').find(t=>t.first>(exp?.total||0))
-    if(!inc||!exp||!card) {
+    if(!inc||!exp||!card||exp.first<=inc.total) {
       out.issues.push('수입·지출·카드 합계 수식 위치를 확인할 수 없습니다. 일일보고 시트를 확인하세요.')
       return
     }
@@ -368,7 +408,7 @@
       }
       if(!copy&&suggestion!==undefined&&filled(s['D'+i]?.v)&&suggestion!==number(s['D'+i]?.v))
         out.issues.push('D'+i+'의 원본 수입과 당일 집계액이 다릅니다. 입금일과 보고 기준을 확인하세요.')
-      return [i,field('C'+i,'text',undefined,undefined,false),field('D'+i,'number',suggestion,why),field('E'+i)]
+      return [i,field('C'+i,'text',undefined,undefined,!fixedIncome.has(desc)),field('D'+i,'number',suggestion,why),field('E'+i)]
     })
     fields('수입 보고',['행','항목','금액','비고'],incomeData,'기준일에 입금된 병원비와 경리일보의 카드수입을 구분했습니다. 법인카드 사용액은 수입에 포함하지 않습니다.')
     const costs=[]
@@ -427,31 +467,42 @@
       if(staff.join.length||staff.leave.length)break
     }
     for(const [k,title]of [['join','입사자'],['leave','퇴사자']]){
-      const start=rowOf(s,'B',new RegExp('^'+title+'$'))
+      const start=rowOf(s,'B',new RegExp('^'+title+'$'),1,inc.first-1)
       if(!start)continue
       const block=s['!merges']?.find(m=>m.s.r===start-1&&m.s.c===1)
       const last=block?block.e.r+1:start
+      h.group(k==='join'?'join':'exit',title,range(start,last),'D','CDE','D')
       if(staff[k].length>last-start+1)out.issues.push(title+' 인원이 양식의 빈 행보다 많습니다.')
       fields(title,['행','부서','성명','비고'],range(start,last).map(i=>[
         i,...['C','D','E'].map((c,j)=>field(c+i,'text',staff[k][i-start]?.[j],'입퇴사 전체 명부의 해당일 변동'))
       ]))
     }
-    const leaveBlocks=(s['!merges']||[]).filter(m=>m.s.c===1&&m.e.c===1&&m.s.r>=7&&m.s.r<70&&m.e.r>m.s.r).sort((a,b)=>a.s.r-b.s.r).slice(0,2)
-    const staffHead=rowOf(s,'B',/^구분$/,10,inc.first-3)
-    if(leaveBlocks.length===2&&staffHead){
-      const first=leaveBlocks[0].s.r+1,second=leaveBlocks[1].s.r+1
+    // Use the printed labels, since a one-person block need not be merged
+    // and inserting leave rows can shift both the staff and finance sections.
+    const staffHead=rowOf(s,'B',/^구분$/,10,inc.first-1)
+    // Some older sheets use blank merged B cells for the same two blocks.
+    const merged=(s['!merges']||[]).filter(m=>m.s.c===1&&m.e.c===1&&m.s.r>=7&&m.e.r<staffHead-1&&m.e.r>m.s.r)
+      .map(m=>m.s.r+1).sort((a,b)=>a-b)
+    const first=rowOf(s,'B',/^당일휴가$/,6,staffHead-1)||(merged.length===2&&merged[0])
+    const second=rowOf(s,'B',/^익일휴가$/,first+1,staffHead-1)||(merged.length===2&&merged[1])
+    if(first&&second&&staffHead){
       const yesterday=ymd(new Date(Date.parse(day)-86400000))
       const prior=h.found.find(r=>r.date===yesterday)?.s
       const priorStart=prior&&rowOf(prior,'B',/^익일휴가$/)
-      const priorHead=prior&&rowOf(prior,'B',/^구분$/,10,inc.first-3)
+      const priorHead=priorStart&&rowOf(prior,'B',/^구분$/,priorStart+1)
       const carry=priorStart&&priorHead>priorStart?range(priorStart,priorHead-1).filter(i=>text(prior,'D'+i)):[]
       for(const [title,start,end]of [['당일 휴가',first,second-1],['익일 휴가',second,staffHead-1]]){
+        h.group(start===first?'leave':'nextLeave',title,range(start,end),'D','CDEF','D')
         fields(title,['행','부서','성명','기간','비고'],range(start,end).map(i=>{
           const from=start===first?carry[i-first]:undefined
           return [i,...['C','D','E','F'].map(c=>field(c+i,'text',from?label(prior,c+from):undefined,'전일 보고의 익일 휴가'))]
         }))
       }
     }
+    h.group('income','수입',incomeRows,'D','CDE','C')
+    h.group('expense','지출',expRows,'D','CDE','C')
+    h.group('card','법인카드 사용내역',cardRows,'E','BDEF','B')
+    out.rowGroups.sort((a,b)=>a.rows[0]-b.rows[0])
     const income=sum(incomeRows,i=>num('D'+i)),expenses=sum(expRows,i=>num('D'+i)),cardSum=sum(cardRows,i=>num('E'+i))
     out.stats.push(['수입',income,'원'],['지출',expenses,'원'],['법인카드',cardSum,'원'],['입퇴사',staff.join.length+staff.leave.length,'명'])
   }
@@ -461,7 +512,7 @@
     const {s,field,fields,ym,day,prev,num,val,out}=h
     const openingEnd=rowOf(s,'A',/예금계|^총계/,8,18)
     const blocks=totals(s,'S').filter(t=>t.first>=14)
-    if(!openingEnd||blocks.length<2) {
+    if(!openingEnd||blocks.length<2||blocks[1].first<=blocks[0].total) {
       out.issues.push('월별 경리일보의 계정·수입·지출 합계 위치가 다릅니다. 다른 시트를 선택하세요.')
       return
     }
@@ -472,10 +523,12 @@
     if(newTitle!==String(val('A5')??'').trim())out.issues.push('기간 표기와 대상월을 확인하세요. 실제 말일로 제안합니다.')
     const accounts=range(7,openingEnd-1).filter(i=>text(s,'A'+i))
     const bankKey=v=>clean(v).replace(/은행|[()]/g,'')
+    const accountNames=new Set(accounts.map(i=>bankKey(text(s,'A'+i))))
     const totalsByAccount={}
     const old=[]
     for(const [index,b] of blocks.slice(0,2).entries()){
       const rows=[]
+      h.group(index?'expense':'income',index?'지출내역':'수입내역',range(b.first,b.last),'S','ACGKSW','G')
       let account='',originalAccount=''
       for(const i of range(b.first,b.last)){
         if(clean(val('A'+i)))account=bankKey(val('A'+i))
@@ -496,7 +549,7 @@
             bucket[index]+=num('S'+i)
           }
         }
-        rows.push([i,field('A'+i,'text',undefined,undefined,false),
+        rows.push([i,field('A'+i,'text',undefined,undefined,!accountNames.has(bankKey(text(s,'A'+i)))),
           field('C'+i,'date',!filled(val('C'+i))&&num('S'+i)?day:undefined,'입력한 금액의 기준일'),
           field('G'+i),field('K'+i),field('S'+i,'number'),field('W'+i)])
       }
