@@ -41,6 +41,18 @@ test('series ignore hidden rows, sensitive columns and formulas',()=>{
   assert.deepEqual(list.keys,['C'])
   assert.deepEqual(list.items.map(x=>x.r),[2,4])
 })
+test('XLS with headings but no physical input cells falls back to existing content',()=>{
+  const ws=XLSX.utils.aoa_to_sheet([['거래일','내역','금액']])
+  ws['!ref']='A1:C4'
+  const model={sheet:'원본',paper:{hiddenRows:[]}}
+  const groups=[{inferred:true,title:'거래',role:'detail',inputs:['A','B','C'],keys:['C'],rows:[2,3,4]}]
+  SheetItems.prepare({Sheets:{원본:ws}},model,[],groups,true)
+  const [list]=model.paper.groups
+  assert.ok(list.readOnly)
+  assert.equal(list.method,'columns')
+  assert.deepEqual(list.items.map(x=>x.col+x.r),['A1','B1','C1'])
+  assert.deepEqual(model.rowVisibility,[])
+})
 test('outlines remain navigable without treating notes, formulas or hidden content as entries',()=>{
   const [list]=analyze([['업무 안내'],['숨긴 행'],['참고 사항']],{'!rows':[,{hidden:true}]})
   assert.equal(list.readOnly,true)

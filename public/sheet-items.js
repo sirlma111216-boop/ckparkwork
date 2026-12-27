@@ -133,6 +133,13 @@
       }
       if(items.length)list.push({title,role,inputs,keys,items,count,inferred:!!inferred,readOnly:!!group.readOnly,method:group.method})
     }
+    // A statement may end at the column headings with a footer or a
+    // drawing. BIFF cannot write to cells for which no record exists.
+    // If all inferred targets were absent, index the actual content.
+    if(paper&&legacy&&!list.length&&groups.length&&groups.every(g=>g.inferred&&!g.readOnly)){
+      const outline=self.FormPatterns?.reference(ws)
+      if(outline?.length)return prepare(wb,model,edits,outline,legacy)
+    }
     for(const r of occupied){collapsed.delete(r);hide.delete(r)}
     for(const r of show.get(sheet)||[]){collapsed.delete(r);hide.delete(r)}
     if(paper){
