@@ -4,7 +4,7 @@ let primary
 importScripts('vendor/xlsx.full.min.js','excel-match.js','forms-package.js','forms-daily.js','forms-fees.js','forms-settle.js')
 importScripts('sheet-calc.js','sheet-style.js','sheet-model.js','sheet-blocks.js','sheet-items.js')
 importScripts('manual-reader.js','blocks-fees.js','blocks-books.js','blocks-people.js','blocks-patterns.js','sheet-pictures.js')
-importScripts('blocks-register.js','blocks-vouchers.js','blocks-withholding.js')
+importScripts('blocks-register.js','blocks-vouchers.js','blocks-withholding.js','rel-cash.js')
 
 // Reference workbooks remain in this worker. Project the active sheet locally.
 const cache=new WeakMap(),extract=ExcelMatch.extract
@@ -154,7 +154,24 @@ self.onmessage=async({data:job})=>{
       }
       current={...primary,code,wb,kind,day,ym:day.slice(0,7),g,sources,siteConflict:job.siteConflict}
     }
-    const model=render(job)
+    const derivedEdits=current.siteConflict?[]:RelCash.subtotals({wb:current.wb,k:current.kind},job.edits)
+    if(derivedEdits.length)job.edits=job.edits.concat(derivedEdits)
+    let model=render(job)
+    if(current.code==='ledger'&&job.edits.length){
+      const accounts=FormDrivers.ledger.accounts(current,model,job.edits)
+      if(accounts.edits.length){
+        job.edits=job.edits.concat(accounts.edits)
+        derivedEdits.push(...accounts.edits)
+        model=render(job)
+      }
+      model.issues.push(...accounts.issues)
+    }
+    if(derivedEdits.length){
+      model.derivedEdits=derivedEdits
+      model.notes.push(current.code==='ledger'
+        ?'명세에 직접 표시된 계정별로 상단 자금 현황 '+derivedEdits.length+'칸을 합산했습니다.'
+        :'수정한 수납 내역의 기존 합계가 일치하여 합계 '+derivedEdits.length+'칸도 함께 계산했습니다.')
+    }
     model.paper=await SheetModel.project(current,model,job)
     if(current.pictures?.length){
       const pictures=current.pictures.filter(p=>p.sheet===model.paper.sheet)
@@ -184,7 +201,7 @@ self.onmessage=async({data:job})=>{
       }
       const custom=SheetItems.custom(current.wb.Sheets[model.sheet],job.ranges?.[model.sheet],current.legacy)
       SheetItems.prepare(current.wb,model,job.edits,[...groups,...custom],current.legacy)
-      if(!current.legacy&&!model.copyTo&&current.kind==='monthly')
+      if(!current.legacy&&!model.copyTo&&['monthly','bank','receipt','cash'].includes(current.kind))
         model.formulaCaches=SheetItems.totals(current.wb,model,job.edits)
     }
     // Some files open on a cover or summary. Keep it visible and offer a

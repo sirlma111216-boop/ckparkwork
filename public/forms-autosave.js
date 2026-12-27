@@ -89,6 +89,10 @@ class FormAutoSave {
         const edited=values.filter(x=>x.sheet===model.sheet&&['직접 입력','자동 작성','제안 반영'].includes(x.source)).map(x=>x.addr)
         await g.flow.sync(next,model.copyTo||model.sheet,edited)
       }
+      if(g.related){
+        this.status('PC 저장 완료 · 연관 문서 대조 중')
+        await g.related.saved(next,model,values,!!g.flow&&!model.historic&&!model.generic)
+      }
       if(v===this.version){
         g.dirty=false
         await SheetStore.commit([],[g.draftId])

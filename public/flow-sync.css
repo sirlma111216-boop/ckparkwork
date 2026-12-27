@@ -8,4 +8,16 @@
 .flow-selects label{min-width:0;font-size:13px;font-weight:650}
 .flow-selects select{display:block;width:100%;min-width:0;margin-top:4px;font-size:14px;text-overflow:ellipsis}
 #flow-foot{font-size:13px}
+.flow-options{display:grid;gap:6px;margin:10px 0;padding:10px;border-radius:8px;background:#fff7e6;white-space:normal}
+.flow-options select{display:block;width:100%;min-width:0;margin:4px 0;font:inherit}
+.flow-options label{min-width:0;font-size:14px;font-weight:600}
+#writer #rel-open{color:#096658;background:#edfaf7;border:1px solid #b9dcd5;font-size:13px}
+#writer #rel-open.late{background:#fff6e6;color:#914311;border-color:#e3bc8b}
+#writer #rel-detail{width:min(550px,92vw);max-height:75dvh;overflow:auto;padding:18px;text-align:left;border:0;border-radius:14px;white-space:normal;overflow-wrap:anywhere;font-size:14px;line-height:1.5}
+#rel-detail article{background:#f1f6f7;padding:12px;margin:10px 0;border-radius:9px}
+#rel-detail article b,#rel-detail article small{display:block;color:#086b5e;margin:4px 0}
+#rel-detail article select{max-width:100%;font-size:14px}
+#rel-detail p{margin:7px 0}
+#rel-detail::backdrop{background:#122b4380}
+@media(max-width:720px){#writer #rel-open{font-size:12px;white-space:normal;padding:5px 7px}#writer .fs-bottom:has(#rel-open){flex-wrap:wrap;gap:5px}#writer .fs-bottom:has(#rel-open) .grow{flex-basis:100%}}
 @media(max-width:760px){.flow-selects{grid-template-columns:minmax(0,1fr)}.flow-head{justify-content:space-between}#flow-state{order:3;font-size:13px;gap:4px}#flow-state span{width:100%}#flow-state span b{float:right}#flow-panel{padding:8px 10px}}

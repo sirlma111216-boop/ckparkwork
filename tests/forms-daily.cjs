@@ -261,3 +261,83 @@ test('월별 장부의 병합 열 합산 및 입력 후 날짜 제안을 다시 
   assert.equal(m.out.formulaCache.S23,50)
   assert.equal(m.out.formulaCache.S7,49)
 })
+
+const simulationDay='2026-12-29'
+function simulatedJournal(date,overrides={}){
+  return {...sheet({
+    D3:serial(date),E4:'수 입',F4:'지 출',
+    A7:'기업5(지출)',D7:50000,G7:formula('D7+E7-F7'),
+    A12:'국민1(수입)',D12:200000,G12:formula('D12+E12-F12'),
+    A15:'예금계',E15:formula('SUM(E6:E14)'),F15:formula('SUM(F6:F14)'),
+    A18:'수입내역',G116:formula('SUM(G20:G115)'),G141:formula('SUM(G117:G140)'),
+    A144:'지출내역',G191:formula('SUM(G146:G190)'),G214:formula('SUM(G192:G213)'),
+    ...overrides
+  }),'!ref':'A1:J215'}
+}
+async function simulateInputs(ws,input,group=2){
+  let reply
+  const ctx=vm.createContext({XLSX,TextDecoder,TextEncoder,Blob,DecompressionStream,Response,URL,postMessage:r=>{reply=r}})
+  ctx.self=ctx
+  ctx.importScripts=(...scripts)=>{
+    for(const f of scripts)if(!f.startsWith('vendor/'))vm.runInContext(fs.readFileSync(path.join(__dirname,'../public',f),'utf8'),ctx)
+  }
+  ctx.importScripts('forms-worker.js','forms-grid.js')
+  const grid=vm.runInContext('Object.create(FormGrid.prototype)',ctx)
+  const tab=ws.D3.v===serial(simulationDay)?'12.29':'12.28'
+  const file=new Blob([XLSX.write(book({[tab]:ws}),{type:'buffer',bookType:'xlsx'})])
+  const initial={file,g:group,day:simulationDay,code:'ledger',kind:'ledger',refs:[]}
+  Object.assign(grid,{input:{...initial,linkId:'test'},sheet:tab,edits:new Map(),request:async job=>{
+    await ctx.onmessage({data:{...job,sheet:tab,manual:[],edits:[...grid.edits.values()]}})
+    assert.ok(reply.model,reply.error)
+    return reply.model
+  }})
+  grid.model=await grid.request(initial)
+  await grid.prepareCopy()
+  for(const [addr,raw] of Object.entries(input)){
+    const c=grid.cells.get(grid.key({sheet:tab,addr}))
+    assert.ok(c,addr)
+    grid.set(c,raw,'직접 입력')
+  }
+  const model=await grid.request()
+  const patch=Object.fromEntries(grid.changes(model,[...grid.edits.values()]).edits.map(x=>[x.addr,x.raw]))
+  return {model,patch,derived:Object.fromEntries((model.derivedEdits||[]).map(x=>[x.addr,x.raw]))}
+}
+test('12월 29일의 수입 두 건과 지출 한 건이 자금 현황, 잔액 및 내보내기에 반영된다',async()=>{
+  const ws=simulatedJournal('2026-12-28',{A42:'국민1',G42:1000,E12:1000,A146:'기업5',G146:500,F7:500})
+  const {model,patch,derived}=await simulateInputs(ws,{
+    A42:'국민1',B42:'가상 중간정산',G42:345600,A43:'국민1',B43:'가상 간병비',G43:120000,
+    A146:'기업5',B146:'소모품',G146:23500
+  })
+  assert.equal(model.copyTo,'12.29')
+  assert.deepEqual(derived,{E12:465600,F7:23500})
+  assert.equal(patch.E12,465600)
+  assert.equal(patch.F7,23500)
+  assert.equal(model.paper.cells.E12.raw,465600)
+  assert.equal(model.paper.cells.F7.raw,23500)
+  assert.equal(model.formulaCache.G12,666600)
+  assert.equal(model.formulaCache.G7,26000)
+  assert.equal(model.formulaCache.E15,465600)
+  assert.equal(model.formulaCache.F15,23500)
+  assert.equal(model.formulaCache.G116,465600)
+  assert.equal(model.formulaCache.G191,23500)
+  assert.doesNotMatch(model.issues.join(' '),/상단 수입|상단 지출/)
+})
+test('재열기 후 이전 명세와 일치한 합계만 수정하고 직접 입력·오래된 잔액·수식은 유지한다',async()=>{
+  const current=overrides=>simulatedJournal(simulationDay,{A42:'국민1',G42:345600,A43:'국민1',G43:120000,E12:465600,...overrides})
+  assert.deepEqual((await simulateInputs(current(),{G42:300000})).derived,{E12:420000})
+  assert.deepEqual((await simulateInputs(current(),{G43:''})).derived,{E12:345600})
+  assert.deepEqual((await simulateInputs(current(),{G42:300000,E12:398000})).derived,{})
+  for(const override of [{E12:1234},{E12:formula('SUM(G42:G43)',465600)},{G124:5000},{A13:'국민1(지출)'}]){
+    assert.deepEqual((await simulateInputs(current(override),{G42:300000})).derived,{})
+  }
+  assert.deepEqual((await simulateInputs(current(),{G42:300000},1)).derived,{})
+})
+test('계정이 비었거나 이름이 충돌하는 행은 위 행의 계정으로 추측하지 않는다',async()=>{
+  const prev=simulatedJournal('2026-12-28')
+  const {derived,model}=await simulateInputs(prev,{A42:'국민1',G42:100,G43:50,A44:'국민1(지출)',G44:40})
+  assert.deepEqual(derived,{E12:100})
+  assert.match(model.issues.join(' '),/A43, A44/)
+  const movement=await simulateInputs(prev,{A42:'국민1',G42:100,A124:'국민1',G124:200})
+  assert.deepEqual(movement.derived,{})
+  assert.match(movement.model.issues.join(' '),/예금대체 내역/)
+})

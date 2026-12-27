@@ -115,7 +115,9 @@ const ManualSync=(()=>{
         // end-of-month deadlines that move to the previous working day.
         for(const t of schedule(m)){
           // A regular approval can also have linked supporting documents.
-          if(!t.checkKey&&t.type!=='엑셀')tasks.set(t.key,t)
+          // Other months include bare overrides for out-of-window tasks.
+          // Keep the scheduled occurrence with the original site family ID.
+          if(!t.checkKey&&t.type!=='엑셀'&&(!tasks.has(t.key)||t.id))tasks.set(t.key,t)
         }
         until=month(m,2)
       }

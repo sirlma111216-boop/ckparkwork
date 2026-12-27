@@ -115,6 +115,7 @@ const ExcelLinks=(()=>{
   }
   function stamp(file){return {at:file.lastModified,size:file.size}}
   function classified(r,info,file){
+    r.relations=info.relations
     Object.assign(r,stamp(file),{hash:info.hash,sheets:info.sheets,checked:true,error:'',problemCode:'',warnings:info.warnings,flowMonths:info.flowMonths})
     if(!r.fixed)Object.assign(r,{g:info.g,k:info.kind,ym:info.ym,s:info.warnings.length||info.confidence==='low'?'review':'ok'})
   }
@@ -122,7 +123,7 @@ const ExcelLinks=(()=>{
     const before=r.hash
     try{
       const file=await r.handle.getFile()
-      if(!force&&r.checked&&r.at===file.lastModified&&r.size===file.size&&(!r.error||r.skip&&r.problemCode)&&
+      if(!force&&r.checked&&(r.relations||r.error)&&r.at===file.lastModified&&r.size===file.size&&(!r.error||r.skip&&r.problemCode)&&
         (r.k!=='monthly'||r.flowMonths||r.fixed||r.skip))return false
       Object.assign(r,stamp(file),{skip:false})
       if(file.size>33554432)throw Object.assign(Error('32MB 초과 · Excel에서 확인'),{code:'large'})
@@ -262,6 +263,37 @@ const ExcelLinks=(()=>{
     Object.assign(r,stamp(next.file),{hash:next.hash,lastEdit:Date.now(),lastDay:day,changed:false,fixed:true,refs,checked:true,error:''})
     await update([r])
     return next
+  }
+  async function newMonth(template,ym){
+    const {dir,path,rootName,id}=template
+    if(!dir||!rootName||indexing||!/^\d{4}-(?:0[1-9]|1[012])$/.test(ym))throw Error('폴더 분류를 마친 뒤 월간 장부를 확인하세요.')
+    const name='병원 수입지출내역('+ym.replace('-','.')+').xlsx'
+    return navigator.locks.request('ckpark-new-month-'+ym,async()=>{
+      const src=await read(id)
+      if(src.g!==2||src.k!=='monthly'||src.rootName!==rootName||src.dir!==dir)throw Error('월간 양식 연결을 확인하세요.')
+      const blob=await MonthTemplate.create(src.file,ym)
+      const file=new File([blob],name),dest=path.slice(0,path.lastIndexOf('/')+1)+name
+      const info=await SheetStore.run({action:'scan',file,path:dest,ym})
+      if(info.kind!=='monthly'||info.g!==2||!info.flowMonths?.includes(ym))throw Error('새 장부의 사업장과 귀속월을 확인할 수 없습니다.')
+      if(indexing||rows.get(id)!==template||[...rows.values()].some(r=>alive(r)&&r.g===2&&r.k==='monthly'&&(r.flowMonths?.includes(ym)||r.ym===ym&&!r.flowMonths)))
+        throw Error('같은 달 장부 또는 폴더 변경을 확인하세요.')
+      const exists=Error('같은 이름의 파일이 있습니다. 폴더를 새로고침하세요.')
+      try{await dir.getFileHandle(name);throw exists}catch(e){if(e.name!=='NotFoundError')throw e}
+      const handle=await dir.getFileHandle(name,{create:true})
+      if((await handle.getFile()).size)throw exists
+      const stream=await handle.createWritable({mode:'exclusive'})
+      try{
+        await stream.write(blob)
+        if((await handle.getFile()).size)throw exists
+        await stream.close()
+      }catch(e){await stream.abort().catch(()=>{});throw e}
+      const snapshot=await ExcelDisk.snapshot(handle)
+      if(snapshot.hash!==info.hash)throw Error('생성된 파일을 다시 확인하세요.')
+      const row={id:crypto.randomUUID(),dir,handle,path:dest,rootName,name}
+      classified(row,info,snapshot.file)
+      await update([row]);add(row)
+      return row
+    })
   }
   async function launch(id,direct=false,plain=false,day=''){
     const r=rows.get(id)
@@ -421,5 +453,5 @@ const ExcelLinks=(()=>{
     window.addEventListener('focus',sync)
     document.addEventListener('visibilitychange',sync)
   }
-  return {rows,docs,sources,indexFolder,unlinkFolder,importFiles,pick,describe,problem,problems,retryErrors,connectedPath,read,write,openPath,launch,details,detach,panel,search,dayPanel,clear,start,refresh,pin,workerPool,get notice(){return notice}}
+  return {rows,docs,sources,indexFolder,unlinkFolder,importFiles,pick,describe,problem,problems,retryErrors,connectedPath,read,write,newMonth,openPath,launch,details,detach,panel,search,dayPanel,clear,start,refresh,pin,workerPool,get notice(){return notice}}
 })()

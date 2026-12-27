@@ -579,6 +579,87 @@
     out.notes.push('월별 장부입니다. 대상월에 기록된 입출금만 계정별로 모으고 매입·매출은 현금 입출금으로 가정하지 않습니다.')
     out.stats.push(['전일잔액',total('G'),'원'],['수입',total('K'),'원'],['지출',total('O'),'원'],['금일잔액',total('G')+total('K')-total('O'),'원'])
   }
+  // Reconcile explicit transaction/account pairs in the hospital daily
+  // journal. Never carry a bank code down a column or allocate a transfer.
+  function accountEdits(ctx,model,edits){
+    const result={edits:[],issues:[]}
+    const {sheet,copyTo,rowGroups}=model,s=ctx.wb.Sheets[sheet]
+    if(ctx.g!==2||ctx.siteConflict||!model.sections.length||!rowGroups?.length||!s||s['!protect']||
+      ctx.wb.Workbook?.Sheets?.[ctx.wb.SheetNames.indexOf(sheet)]?.Hidden||
+      text(s,'E4')!=='수입'||text(s,'F4')!=='지출')return result
+    const changes=new Map(edits.filter(e=>e.sheet===sheet).map(e=>[e.addr,e]))
+    const cleared=new Set(copyTo?model.clearOnCopy:[])
+    const value=a=>changes.has(a)?changes.get(a).raw:cleared.has(a)?'':s[a]?.v
+    if(dateOf(value('D3'),ctx.wb)!==ctx.day)return result
+    const funds=model.sections.find(x=>x.title==='계정별 자금 현황')
+    if(!funds)return result
+    const tags=new Map(),rows=new Map()
+    for(const [,opening,incoming,outgoing] of funds.rows){
+      if(!incoming?.addr||!outgoing?.addr)continue
+      const i=Number(opening.addr.slice(1)),name=text(s,'A'+i),tag=name.split('(')[0]
+      if(changes.has('A'+i)||s['A'+i]?.f||s['A'+i]?.F)return result
+      if(!tag||/합계|총계|예금계|가용현금/.test(tag))continue
+      tags.set(tag,tags.has(tag)?null:i)
+      rows.set(i,{name,E:incoming,F:outgoing})
+    }
+    const resolve=v=>{
+      const name=clean(v),tag=name.split('(')[0],i=tags.get(tag)
+      return i&&(name===tag||name===rows.get(i).name)?i:0
+    }
+    const manual=a=>changes.get(a)?.source==='직접 입력'
+    for(const [side,role,move,title] of [['E','income','moveIn','수입'],['F','expense','moveOut','지출']]){
+      const detail=rowGroups.find(g=>g.role===role)?.rows
+      if(!detail?.some(r=>manual('G'+r)||manual('A'+r)))continue
+      const movement=rowGroups.find(g=>g.role===move)?.rows||[]
+      if(movement.some(r=>filled(value('G'+r))&&value('G'+r)!==0||!copyTo&&filled(s['G'+r]?.v)&&s['G'+r].v!==0)){
+        result.issues.push('예금대체 내역이 있어 상단 '+title+'은 계정별로 확인하세요.')
+        continue
+      }
+      const before=new Map(),after=new Map(),touched=new Set(),unknown=[]
+      let unsafe=false
+      for(const r of detail){
+        const a='A'+r,g='G'+r
+        const changed=manual(a)||manual(g)
+        for(const prior of copyTo?[false]:[true,false]){
+          const amount=prior?s[g]?.v:value(g)
+          if(!filled(amount))continue
+          const i=resolve(prior?s[a]?.v:value(a))
+          if(!i){
+            if(!prior&&amount!==0)unknown.push(a)
+            continue
+          }
+          if(!Number.isSafeInteger(amount)||s[a]?.f||s[a]?.F||s[g]?.F||s[g]?.f&&!cleared.has(g)){
+            unsafe=true;break
+          }
+          if(changed)touched.add(i)
+          const sums=prior?before:after
+          sums.set(i,(sums.get(i)||0)+amount)
+        }
+      }
+      if(unknown.length)result.issues.push(title+' 계정을 확인하세요. '+unknown.slice(0,6).join(', ')+' 행은 계정별 합계에서 제외했습니다.')
+      if(unsafe){
+        result.issues.push(title+' 명세에 수식이나 숫자가 아닌 금액이 있어 계정별 합계를 유지했습니다.')
+        continue
+      }
+      const patch=[]
+      for(const i of touched){
+        const cell=rows.get(i)[side],addr=cell.addr,raw=after.get(i)??'',prev=before.get(i)||0
+        const v=value(addr),entry=changes.get(addr),original=s[addr]
+        if(v===raw||!filled(v)&&raw==='')continue
+        if(cell.locked||original?.f||original?.F||['e','b'].includes(original?.t)||ctx.legacy&&!original||
+          s['!rows']?.[i-1]?.hidden||s['!cols']?.[side==='E'?4:5]?.hidden||
+          entry&&entry.source!=='이전 자료 비움'||raw!==''&&!Number.isSafeInteger(raw)||
+          !copyTo&&(filled(v)?v:0)!==prev){
+          result.issues.push(addr+'의 기존 값이나 직접 입력을 유지했습니다. '+title+' 명세와 대조하세요.')
+          unsafe=true;break
+        }
+        patch.push({sheet,addr,raw,source:'자동 합계'})
+      }
+      if(!unsafe)result.edits.push(...patch)
+    }
+    return result
+  }
   self.FormDrivers.ledger=ctx=>driver(ctx,false)
+  self.FormDrivers.ledger.accounts=accountEdits
   self.FormDrivers.report=ctx=>driver(ctx,true)
 })()

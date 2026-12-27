@@ -253,6 +253,7 @@ const FormExport=(()=>{
     for(const item of formulaCaches){
       const name=target(item.sheet)
       if(changed.has(name))cacheTotals(changed.get(name),item.values)
+      else if(item.external===true)cacheTotals(await editDoc(name),item.values)
     }
     if(formulaCache&&changed.has(active))cacheTotals(changed.get(active),formulaCache)
     const index=list.findIndex(t=>t.name===active&&!['hidden','veryHidden'].includes(get(t.node,'state')))

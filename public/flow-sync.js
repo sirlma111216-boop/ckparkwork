@@ -20,12 +20,14 @@ class FlowSync {
       const last=await SheetStore.get(this.statusKey)
       if(last?.hash===this.grid.input.diskHash){
         this.last=last
+        this.care=last.care
         for(const addr of last.edited||[])this.touched.add(addr)
       }
     }catch{this.disabled='연결 기록을 읽을 수 없습니다. 브라우저 저장 공간을 확인하세요.'}
   }
   choose(k){
-    const list=[...ExcelLinks.rows.values()].filter(r=>r.handle&&!r.missing&&r.id!==this.id&&r.g===2&&r.k===k&&
+    const root=ExcelLinks.rows.get(this.id)?.rootName
+    const list=[...ExcelLinks.rows.values()].filter(r=>r.handle&&!r.missing&&r.rootName===root&&r.id!==this.id&&r.g===2&&r.k===k&&
       (k==='monthly'&&r.flowMonths&&!r.fixed?r.flowMonths.includes(this.ym):r.ym===this.ym))
       .sort((a,b)=>a.path.localeCompare(b.path,'ko'))
     const choice=this.prefs[k]
@@ -35,7 +37,53 @@ class FlowSync {
       row.error?'파일 확인 필요':!row.checked?'분류 중':'자동 연결'
     return {list,row,message}
   }
+  template(){
+    const src=ExcelLinks.rows.get(this.id)
+    const current=this.choose('monthly')
+    if(!src?.rootName||current.list.length||current.off||this.prefs.monthly)return
+    const prev=month(this.day,-1).slice(0,7)
+    const templates=[...ExcelLinks.rows.values()].filter(r=>r.rootName===src.rootName&&r.dir&&!r.missing&&r.checked&&
+      !r.error&&r.k==='monthly'&&r.g===2&&r.flowMonths?.includes(prev)&&/\.xlsx$/i.test(r.name))
+    if(templates.length===1)return templates[0]
+  }
+  async makeMonth(){
+    const src=this.template(),a=this.grid.auto
+    if(!src||this.busy||a.running||this.creating)return
+    if(!confirm(src.path+'\n위 양식과 같은 폴더에 '+this.ym+' 수입지출내역을 새로 만들까요? 이전 달 거래는 복사하지 않습니다.'))return
+    this.creating=true
+    this.message='월간 장부 준비 중…'
+    this.paint()
+    const task=ExcelLinks.newMonth(src,this.ym)
+    a.running=task.catch(()=>{})
+    try{
+      await task
+      this.message='월간 장부 연결 완료'
+    }catch(e){this.message=e.name==='Error'?e.message:'새 파일을 만들 수 없습니다. 폴더 권한과 파일을 확인하세요.';alert(this.message);return}
+    finally{this.creating=false;a.running=null;this.paint()}
+    if(this.last&&this.touched.size)await this.retry()
+  }
+  options(){
+    const disabled=this.busy||this.creating||this.grid.related?.busy?'disabled':''
+    const monthButton=this.template()?'<button type="button" class="xl-outline" data-new-month '+disabled+'>'+this.ym+' 월간 장부 만들기</button>':''
+    const care=this.last?.careNeeded?`<label>일일보고서 · ${this.day} 병원비 계좌수입
+      <select data-care-rule ${disabled}>
+        <option value="">간병비 처리 기준 확인 전 보류</option>
+        <option value="medical" ${this.care==='medical'?'selected':''}>병원비만 반영 · 간병비 제외</option>
+        <option value="combined" ${this.care==='combined'?'selected':''}>병원비와 계좌 간병비 합산</option>
+      </select></label><small>이 날짜의 계좌수입에만 적용합니다. 월간 장부에서는 간병비를 분리합니다.</small>`:''
+    return monthButton||care?'<div class="flow-options">'+monthButton+care+'</div>':''
+  }
+  bindOptions(el){
+    const make=el.querySelector('[data-new-month]'),rule=el.querySelector('[data-care-rule]')
+    if(make)make.onclick=()=>this.makeMonth()
+    if(rule)rule.onchange=()=>{
+      if(!rule.value||this.busy||this.grid.auto.running){rule.value=this.care||'';return}
+      this.care=rule.value
+      this.retry()
+    }
+  }
   paint(){
+    this.grid.related?.paint()
     const el=this.grid.root?.querySelector('#flow-panel')
     if(!el)return
     const open=el.querySelector('details')?.open??this.open
@@ -62,7 +110,7 @@ class FlowSync {
     const warn=this.disabled||errors.length||needs||last?.pending
     el.innerHTML=`<div class="flow-head"><strong>연관 장부</strong><div id="flow-state" role="status">${labels.join('')}<b class="${warn?'late':'accent'}">${esc(note)}</b></div>
       <button type="button" class="xl-outline" id="flow-retry" ${this.busy||this.disabled?'disabled':''}>${last?'다시 반영':'지금 반영'}</button></div>
-      <details ${open?'open':''}><summary>연결 설정 · 반영 내역${errors.length?' · '+esc(errors[0].slice(0,75)):''}</summary>
+      ${this.options()}<details ${open?'open':''}><summary>연결 설정 · 반영 내역${errors.length?' · '+esc(errors[0].slice(0,75)):''}</summary>
         <div class="flow-selects">${details.join('')}</div>
         <small>병원 · ${this.ym}의 수입 명세와 지출 명세를 기준으로 저장합니다. 처음에 지금 반영을 누르면 기존 명세도 대조합니다. Excel에서 연결 파일을 닫아 두세요.</small>
         <small>해당 월 파일이 없으면 업무 폴더에 넣고 새로고침 후 다시 반영하세요. 연결을 바꾸면 이전 파일의 기록은 유지됩니다.</small>
@@ -76,7 +124,8 @@ class FlowSync {
     }
     el.querySelector('details').ontoggle=e=>this.open=e.target.open
     el.querySelector('#flow-retry').onclick=()=>this.retry()
-    for(const select of el.querySelectorAll('select'))select.onchange=()=>{
+    this.bindOptions(el)
+    for(const select of el.querySelectorAll('select[data-flow]'))select.onchange=()=>{
       if(this.busy||this.disabled)return
       const prefs={...this.prefs,[select.dataset.flow]:select.value}
       this.prefs=prefs
@@ -90,6 +139,7 @@ class FlowSync {
   }
   async retry(){
     const g=this.grid,a=g.auto
+    if(!this.busy&&a.running)await a.running
     if(this.busy||a.running||g.working||a.disposed)return
     if(a.pending)return a.flush(true)
     if(g.model.copyTo&&!a.written){this.message='경리일보에 먼저 입력하세요.';this.paint();return}
@@ -118,7 +168,7 @@ class FlowSync {
         clearTimeout(timer)
         if(data.error)reject(Error(data.error));else resolve(data.result)
       }
-      worker.postMessage({...job,day:this.day})
+      worker.postMessage({...job,day:this.day,care:this.care})
     })
   }
   async sync(next,sheet,edited,full=false){
@@ -126,7 +176,7 @@ class FlowSync {
     this.busy=true
     this.message='연관 장부 반영 중…'
     for(const a of edited)this.touched.add(a)
-    const state={flow:true,hash:next.hash,edited:[...this.touched],issues:[],notes:[],results:{},pending:true}
+    const state={flow:true,hash:next.hash,edited:[...this.touched],issues:[],notes:[],results:{},pending:true,care:this.care}
     this.last=state
     try{
       this.paint()
@@ -138,6 +188,7 @@ class FlowSync {
       const info=await this.ask({file:next.file,kind:'ledger',sheet,edited:state.edited,full})
       state.issues=info.issues
       state.notes=info.notes
+      state.careNeeded=info.careNeeded
       if(info.valid)for(const k of Object.keys(this.targets)){
         const {row,off,message}=this.choose(k)
         if(off)continue
@@ -186,6 +237,10 @@ class FlowSync {
     if(previous?.sourceId&&previous.sourceId!==this.id&&Object.keys(previous.records).length)
       throw Error('이 날짜는 다른 경리일보와 이미 연결돼 있습니다.')
     const plan=await this.ask({kind,file:dest.file,previous})
+    if(kind==='report'&&plan.separateCare&&this.last){
+      this.last.careNeeded=false
+      this.last.issues=this.last.issues.filter(s=>!s.startsWith('계좌 정산과 간병비가 함께'))
+    }
     const {issues,notes}=plan
     if(!plan.valid)return {message:'반영 보류',issues,notes}
     if(!plan.edits.length)return {message:issues.length?'확인 필요':plan.matched?'일치 확인':'변경 없음',issues,notes}
@@ -212,7 +267,8 @@ class FlowSync {
       this.prefs[kind]=id
       await SheetStore.commit([[this.settingsKey,{flow:true,prefs:this.prefs}]])
     }
-    return {message:`${plan.edits.length}칸 반영`,issues,notes}
+    return {message:`${plan.edits.length}칸 반영`,issues,notes,count:plan.edits.length,
+      lines:[...new Set(plan.edits.slice(0,12).map(e=>(plan.copyTo||e.sheet||plan.sheet)+'!'+e.addr))]}
   }
   async restore(){
     const failed=[]

@@ -33,6 +33,19 @@ const write=(wb,job)=>{
   for(const [addr,v] of Object.entries(job.formulaCache||{}))wb.Sheets[target][addr].v=v
   return wb.Sheets[target]
 }
+test('전용 칸이 없는 일일보고서의 간병비 처리 기준은 당일 계좌수입에만 적용된다',()=>{
+  for(const [rule,separate,expected] of [['combined',false,140],['medical',false,100],['combined',true,100]]){
+    const wb=book(report(day,separate?{}:{C21:'별도 항목'}))
+    const data={...source(),careRule:rule,mixedCare:true,reportAmounts:{bank:100,care:40},holdTypes:['bank']}
+    const result=plan({wb,day,source:data})
+    assert.deepEqual(result.issues,[])
+    const sheet=write(wb,result)
+    assert.equal(sheet.D18.v,expected)
+    assert.equal(sheet.D21?.v,separate?40:undefined)
+    assert.equal(sheet.D23.v,expected+100+(separate?40:0))
+    assert.equal(data.income.care,40)
+  }
+})
 test('입력 후 동일 자료를 다시 받아도 중복하지 않고 날짜별 수입과 지출을 수정하고 삭제한다',()=>{
   const wb=book(),data=source(),before=structuredClone(wb)
   const first=plan({wb,day,source:data,sourceDay:day})

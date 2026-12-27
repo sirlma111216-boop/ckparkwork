@@ -209,6 +209,7 @@
       if(cashCare)reportHeld.add('care')
     }
     if(bankDetail&&careBank){
+      out.mixedCare=true
       reportHeld.add('bank')
       issues.push('계좌 정산과 간병비가 함께 있습니다. 일일보고서의 병원비 계좌수입 기준을 확인하세요.')
     }

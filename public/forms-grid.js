@@ -27,6 +27,8 @@ class FormGrid {
     if(input.linkId){
       this.dirty=false
       this.auto=new FormAutoSave(this,draft)
+      this.related=new RelatedBooks(this)
+      await this.related.init()
       if(input.code==='ledger'&&input.g===2&&!this.model.historic&&!this.model.generic){
         this.flow=new FlowSync(this)
         await this.flow.init()
@@ -121,6 +123,7 @@ class FormGrid {
     if(this.auto)this.auto.status(this.auto.message)
   }
   changes(m=this.model,edits=[...this.edits.values()]){
+    if(m.derivedEdits?.length)edits=edits.concat(m.derivedEdits)
     return {edits,sheet:m.sheet,copyTo:m.copyTo,formulaCache:m.formulaCache,clearOnCopy:m.clearOnCopy,rowVisibility:m.rowVisibility,formulaCaches:m.formulaCaches}
   }
   paint(){
@@ -161,9 +164,11 @@ class FormGrid {
         </div>
       </div>
       <div class="fs-bottom"><div class="grow"><small id="fs-progress" role="status"></small>${this.auto?'<strong role="status" id="lk-state"></strong>':''}${this.flow?'<small id="flow-foot"></small>':''}</div>
+      ${this.related?'<button type="button" id="rel-open" class="xl-outline"></button><dialog id="rel-detail" aria-label="연관 문서 반영 결과"></dialog>':''}
       <button id="fs-save" class="${this.auto?'primary':'xl-outline'}">${this.auto?'지금 저장':'임시 저장'}</button><button id="fs-download" class="${this.auto?'xl-outline':'primary'}">${this.auto?'사본 ↓':'엑셀 내려받기 ↓'}</button></div>`
     this.status()
     this.flow?.paint()
+    this.related?.mount()
     const box=this.root.querySelector('.fs-issues')
     if(box)box.ontoggle=()=>this.issuesOpen=box.open
     $('fs-close').onclick=this.close
@@ -198,12 +203,13 @@ class FormGrid {
     $('fs-fill').onclick=()=>this.apply()
     $('fs-reset').onclick=async()=>{
       if(this.auto){
-        if(this.working||this.auto.running||!confirm('편집기를 열기 직전의 엑셀 파일로 되돌릴까요? 이번에 PC에 쓴 변경도 되돌립니다.'+(this.flow?.undo.size?' 이번에 반영한 연관 장부도 함께 되돌립니다.':'')))return
+        if(this.working||this.auto.running||!confirm('편집기를 열기 직전의 엑셀 파일로 되돌릴까요? 이번에 PC에 쓴 변경도 되돌립니다.'+(this.flow?.undo.size||this.related?.undo.size?' 이번에 반영한 연관 장부도 함께 되돌립니다.':'')))return
         this.working=true
         try{
           clearTimeout(this.auto.timer)
           if(this.auto.written)await ExcelLinks.write(this.input.linkId,this.auto.expected,this.input.file,this.input.day,this.input.refIds)
           if(this.flow?.undo.size)await this.flow.restore()
+          if(this.related)await this.related.restore()
           await SheetStore.commit([],[this.draftId])
           this.back()
         }catch(e){alert(e.message)}finally{this.working=false}

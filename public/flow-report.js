@@ -102,6 +102,19 @@
     const records={...old}
     const held=new Set(source.holdTypes||[])
     const income={...source.income},labels={...kinds}
+    // A report with a separate care row must never receive an inclusive
+    // bank amount as well. Only the daily choice for a single row may combine.
+    const careRows=incomes.filter(r=>kinds.care[1].test(clean(at('C'+r))))
+    const separateCare=careRows.length>0
+    if(careRows.length===1&&source.splitCare)held.delete('bank')
+    if(source.careRule&&source.reportAmounts&&(Object.hasOwn(income,'bank')||Object.hasOwn(income,'care'))){
+      if(source.mixedCare)held.delete('bank')
+      if(!separateCare){
+        const {bank,care}=source.reportAmounts
+        income.bank=source.careRule==='combined'&&care!=null?(bank??0)+care:bank
+        delete income.care
+      }
+    }
     const splitBefore=Object.keys(otherKinds).some(k=>old[incPrefix+k])
     if(!held.has('other')&&Object.hasOwn(income,'other')&&(splitBefore||
       Array.isArray(source.receipts)&&!old[incPrefix+'other']&&!incomes.some(r=>kinds.other[1].test(clean(at('C'+r)))))){
@@ -263,7 +276,7 @@
     if(calc.copyTo!==initial.copyTo||calc.sheet!==sheet)return stop('반영 중 보고서의 시트가 변경되어 중단했습니다.')
     const output=[...writes].filter(([addr,raw])=>initial.copyTo||!same(ws[addr]?.v,raw)).map(([addr,raw])=>({sheet,addr,raw}))
     return {valid:true,sheet,copyTo:initial.copyTo,clearOnCopy:initial.clearOnCopy,formulaCache:calc.formulaCache,rowGroups:calc.rowGroups,
-      edits:output,records,issues,notes,matched}
+      edits:output,records,issues,notes,matched,separateCare}
   }
   self.FlowReport={plan}
 })()

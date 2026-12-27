@@ -39,13 +39,22 @@ self.onmessage=async({data:job})=>{
     if(kind==='ledger'){
       editedRows=job.full?null:new Set(job.edited.map(a=>a.replace(/^[A-Z]+/,'')))
       source=FlowSource.read({wb,day,sheet:job.sheet,edited:job.edited})
+      const careNeeded=source.valid&&!source.holdTypes.some(k=>k==='bank'||k==='care')&&
+        (source.reportIncome.care!=null||!!job.care)
+      if(careNeeded&&['medical','combined'].includes(job.care)){
+        source.careRule=job.care
+        if(source.mixedCare)source.issues=source.issues.filter(s=>!s.startsWith('계좌 정산과 간병비가 함께'))
+      }
       const {valid,issues,notes}=source
-      postMessage({result:{valid,issues,notes}})
+      postMessage({result:{valid,issues,notes,careNeeded}})
       return
     }
     if(!source?.valid||source.day!==day)throw Error('source')
     const planner=kind==='report'?FlowReport:FlowMonthly
-    const plan=planner.plan({wb,day,previous,sourceDay:day,source:projection(kind,previous)})
+    const projected=projection(kind,previous)
+    if(kind==='report')projected.splitCare=source.mixedCare&&!source.holdTypes.includes('bank')&&!source.holdTypes.includes('care')
+    if(kind==='report'&&source.careRule)projected.reportAmounts=source.reportIncome
+    const plan=planner.plan({wb,day,previous,sourceDay:day,source:projected})
     if(plan.valid&&plan.edits.length){
       SheetItems.prepare(wb,plan,plan.edits,plan.rowGroups)
       if(kind==='monthly')plan.formulaCaches=SheetItems.totals(wb,plan,plan.edits)

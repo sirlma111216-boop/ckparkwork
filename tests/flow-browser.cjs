@@ -98,7 +98,13 @@ run(async({p,writes,valid,tab})=>{
     let values
     const until=Date.now()+20000
     do{
-      const {src,r,s,e}=await snapshot()
+      // A live File snapshot is invalidated while a swap file is published.
+      // Read the committed generation on the next poll instead.
+      const data=await snapshot().catch(err=>{
+        if(!String(err).includes('NotReadableError'))throw err
+      })
+      if(!data){await p.waitForTimeout(150);continue}
+      const {src,r,s,e}=data
       values=[src.G20?.v,r.D18?.v,s.K9?.v,src.G30?.v,r.D25?.v,e.E6?.v]
       if(values.every((v,i)=>v===(i<3?bank:out))&&(await status()).includes('PC 저장 완료')){
         assert.equal(r.D26?.v,undefined,'duplicate report expense')

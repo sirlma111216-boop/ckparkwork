@@ -1,5 +1,6 @@
 'use strict'
 importScripts('vendor/xlsx.full.min.js','excel-classify.js','excel-match.js')
+importScripts('forms-package.js','rel-index.js','rel-tables.js')
 
 // File bytes and extracted rows stay in this dedicated worker. Return only fixed
 // classifications, dates, counts, sheet locations and row/column coordinates.
@@ -20,6 +21,12 @@ async function scan({file,ym,path}){
   const digest=await crypto.subtle.digest('SHA-256',bytes)
   const hash=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')
   const meta=ExcelClassify.classify(wb,path,ym)
+  // Keep link names and table signatures in the private device index only.
+  if(typeof RelIndex!=='undefined'){
+    try{meta.relations={links:await RelIndex.external(bytes),keys:RelTables.scan(wb)}}catch{
+      meta.relations={links:[],keys:[],limited:true}
+    }
+  }
   // Old summary files without a month in the filename otherwise appear in
   // every current month. Keep only real periods from the deposit template.
   if(meta.kind==='monthly'){
