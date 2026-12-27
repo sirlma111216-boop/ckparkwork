@@ -204,6 +204,17 @@ const FormStudio=(()=>{
         else target.linked=false
       }
       s.grid=new FormGrid(dialog(),()=>{s.grid.dispose();s.grid=null;s.message='';setup()},close)
+      s.grid.editOriginal=async sheet=>{
+        const grid=s.grid
+        if(grid.working||s.busy||grid.dirty||grid.auto?.pending||grid.auto?.running)return
+        grid.dispose()
+        s.grid=null
+        s.code='workbook'
+        s.spec=specs.workbook
+        s.selected.clear()
+        setup()
+        await start(sheet)
+      }
       s.grid.editDay=async(sheet,day)=>{
         const grid=s.grid
         if(grid.working||s.busy)return

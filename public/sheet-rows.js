@@ -15,7 +15,8 @@ class SheetRows {
     const v=this.view,p=v.p,bar=$('sh-rows')
     if(!this.revealed.has(p.name))this.revealed.set(p.name,new Set())
     this.shown=this.revealed.get(p.name)
-    if(v.readonly){bar.hidden=true;return}
+    if(v.readonly&&(!p.protected&&!v.g.model.historic||!p.groups?.length)){bar.hidden=true;return}
+    bar.hidden=false
     const groups=p.groups||[]
     const buttons=[]
     // Some sheets use several column layouts for a single list. Distinguish
@@ -24,9 +25,11 @@ class SheetRows {
       const {title,role,count,inferred,items}=g
       const label=groups.some(h=>h!==g&&h.title===title)?title+' · '+items[0].col+items[0].r:title
       const i=buttons.length
-      buttons.push(`<button type="button" data-items="${i}" data-role="${esc(role)}" aria-label="${esc(label)} ${count}${inferred?'행':'건'} 보기 및 입력"><span>${esc(label)}</span><b>${count}${inferred?'행':'건'}</b><i aria-hidden="true">＋</i></button>`)
+      const status=g.readOnly||v.readonly?'조회 '+items.length+'개':role==='checklist'?count+'/'+items.length+' 완료':count+(inferred?'행':'건')
+      const canAdd=!g.readOnly&&!v.readonly&&items.some(x=>x.blank)
+      buttons.push(`<button type="button" data-items="${i}" data-role="${esc(role)}" aria-label="${esc(label)} ${status} 보기"><span>${esc(label)}</span><b>${status}</b><i aria-hidden="true">${canAdd?'＋':'›'}</i></button>`)
     }
-    bar.innerHTML=buttons.join('')+`<button type="button" id="sh-ranges">＋ 입력 범위${this.ranges[p.sheet]?.length?' 관리':' 지정'}</button>`
+    bar.innerHTML=buttons.join('')+(v.readonly?'':`<button type="button" id="sh-ranges">${this.ranges[p.sheet]?.length?'입력 범위 관리':'＋ 범위 추가 (선택)'}</button>`)
     if(groups.some(g=>!g.inferred))bar.insertAdjacentHTML('beforeend','<button type="button" id="sh-erase" hidden>선택 내역 비우기</button>')
     bar.scrollLeft=this.scroll||0
     bar.onscroll=()=>this.scroll=bar.scrollLeft
@@ -78,25 +81,28 @@ class SheetRows {
   }
   open(group){
     const v=this.view,day=v.g.input.day,{title,items,inferred,role}=group
+    const checklist=role==='checklist',readOnly=group.readOnly||v.readonly
     const dated=items.some(x=>x.day)
     const dayOnly=items.some(x=>/^\d\d일$/.test(x.day))
     const matches=(x,day)=>day&&(x.day===day||x.day===day.slice(-2)+'일')
-    const free=items.find(x=>x.blank&&!x.day),remaining=items.filter(x=>!x.complete&&!x.partial).length
-    const panel=this.panel(title,`<p>${esc(v.p.name)} · ${inferred?'입력값이 있는 행':'기록'} ${group.count}${inferred?'행':'건'} · ${inferred?'기준 칸이 빈 행':'미입력'} ${remaining}${inferred?'행':'건'}</p>
+    const free=!readOnly&&items.find(x=>x.blank&&!x.day),remaining=items.filter(x=>!x.complete&&!x.partial).length
+    const summary=readOnly?'조회용 목록 · '+items.length+'개':checklist?'완료 '+group.count+'건 · 미완료 '+remaining+'건':
+      `${inferred?'입력값이 있는 행':'기록'} ${group.count}${inferred?'행':'건'} · ${inferred?'기준 칸이 빈 행':'미입력'} ${remaining}${inferred?'행':'건'}`
+    const panel=this.panel(title,`<p>${esc(v.p.name)} · ${summary}</p>
       <div class="sr-filters"><input id="sr-search" type="search" placeholder="항목명 또는 행 번호 찾기" aria-label="항목명 또는 행 번호 찾기">
-      <select id="sr-mode" aria-label="표시할 내역"><option value="free">미입력</option><option value="filled">입력 내역</option>${dated?`<option value="day">날짜별</option>`:''}<option value="all">전체</option></select></div>
+      <select id="sr-mode" aria-label="표시할 내역">${readOnly?'':`<option value="free">${checklist?'미완료':'미입력'}</option><option value="filled">${checklist?'완료':'입력 내역'}</option>`}${dated?`<option value="day">날짜별</option>`:''}<option value="all">전체</option></select></div>
       ${dated?`<label id="sr-date">${dayOnly?'이 시트의 일자':'기준일'}<input type="date" id="sr-day" value="${esc(day)}"></label>`:''}
       ${free?`<button id="sr-new" type="button">＋ ${role==='custom'?'첫 빈 칸':'빈 행에 직접 입력'} · ${esc(free.col)}${free.r}</button>`:''}
-      <div id="sr-list"></div><small>${inferred?'선택한 셀로 이동합니다. 원본의 날짜와 집계 범위를 확인하세요.':'원본 양식의 항목을 고르거나 빈 행에 입력하세요. 항목을 누르면 해당 행만 펼쳐집니다.'}</small>`)
+      <div id="sr-list"></div><small>${readOnly?'조회할 원본 셀로 이동합니다.':checklist?'업무를 누르면 해당 날짜의 체크 칸으로 이동합니다.':inferred?'선택한 셀로 이동합니다. 원본의 날짜와 집계 범위를 확인하세요.':'원본 양식의 항목을 고르거나 빈 행에 입력하세요. 항목을 누르면 해당 행만 펼쳐집니다.'}</small>`)
     const jump=item=>{
       panel.close()
       this.shown.add(item.r)
       v.layout()
       v.go(item.col+item.r)
-      if(!item.complete&&!item.partial)v.begin()
+      if(!readOnly&&!checklist&&!item.complete&&!item.partial)v.begin()
     }
     const list=$('sr-list'),mode=$('sr-mode'),search=$('sr-search')
-    mode.value=dated&&items.some(x=>matches(x,day))?'day':remaining?'free':'filled'
+    mode.value=dated&&items.some(x=>matches(x,day))?'day':readOnly||checklist?'all':remaining?'free':'filled'
     if($('sr-new'))$('sr-new').onclick=()=>jump(free)
     const render=()=>{
       if(dated)$('sr-date').hidden=mode.value!=='day'
@@ -115,7 +121,7 @@ class SheetRows {
       const more=()=>{
         const batch=filtered.slice(start,start+80)
         list.querySelector('#sr-more')?.remove()
-        list.insertAdjacentHTML('beforeend',batch.map((x,i)=>`<button type="button" data-entry="${start+i}" data-line="${x.r}"><b>${x.r}행</b><span>${x.day?esc(x.day)+' · ':''}${esc(x.label||'직접 입력')}</span><small>${x.partial?'입력 중':x.complete?'보기':esc(x.col)+x.r}</small></button>`).join(''))
+        list.insertAdjacentHTML('beforeend',batch.map((x,i)=>`<button type="button" data-entry="${start+i}" data-line="${x.r}"><b>${role==='outline'?esc(x.col)+x.r:x.r+'행'}</b><span>${x.day?esc(x.day)+' · ':''}${esc(x.label||'직접 입력')}</span><small>${readOnly?'보기':checklist?(x.complete?'완료':'미완료'):x.partial?'입력 중':x.complete?'보기':esc(x.col)+x.r}</small></button>`).join(''))
         start+=batch.length
         if(start<filtered.length)list.insertAdjacentHTML('beforeend',`<button id="sr-more" type="button">다음 항목 보기 · ${filtered.length-start}행 남음</button>`)
       }

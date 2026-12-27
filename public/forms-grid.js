@@ -27,7 +27,7 @@ class FormGrid {
     if(input.linkId){
       this.dirty=false
       this.auto=new FormAutoSave(this,draft)
-      if(input.code==='ledger'&&input.g===2){
+      if(input.code==='ledger'&&input.g===2&&!this.model.historic&&!this.model.generic){
         this.flow=new FlowSync(this)
         await this.flow.init()
       }
@@ -50,6 +50,11 @@ class FormGrid {
   display(v){return typeof v==='number'?v.toLocaleString('ko-KR',{maximumFractionDigits:8}):String(v??'')}
   raw(c,v){
     if(v===''||v==null)return ''
+    if(c.type==='time'){
+      const m=String(v).trim().match(/^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/)
+      if(!m)throw Error(c.addr+'에 시각을 09:30 형식으로 입력하세요.')
+      return (+m[1]*3600+ +m[2]*60+Number(m[3]||0))/86400
+    }
     if(c.type==='number'){
       const s=String(v).replaceAll(',','').trim()
       if(!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(s)||!Number.isFinite(+s))throw Error(c.addr+'에 유효한 숫자를 입력하세요.')
@@ -217,6 +222,7 @@ class FormGrid {
       finally{this.working=false;this.root.querySelector('.fs-work').inert=false}
     }
     $('fs-add-cell').onclick=()=>{
+      if(m.historic||m.paper.pictures)return
       const answer=prompt('현재 시트의 셀 주소를 적어 주세요. 빈칸은 B12 숫자 또는 B12 날짜처럼 입력 형식을 지정할 수 있습니다.')?.trim().toUpperCase()
       const [addr,format]=(answer||'').split(/\s+/)
       if(!addr)return
@@ -230,6 +236,7 @@ class FormGrid {
       this.resetTable();this.section='manual'
       this.recalc()
     }
+    if(m.historic||m.paper.pictures)$('fs-add-cell').disabled=true
     this.drawTable()
     this.view.mount()
   }

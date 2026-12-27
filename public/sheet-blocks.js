@@ -20,9 +20,17 @@
   const typed=v=>amounts.test(v)?'entry':names.test(v)?'name':dates.test(v)?'date':extra.test(v)?'extra':''
   const limit=10000
   function detect(wb,model,code,kind){
-    if(Array.isArray(model.rowGroups))return model.rowGroups
+    if(Array.isArray(model.rowGroups)&&(model.rowGroups.length||model.copyTo||!wb))return model.rowGroups
     const sheet=model.sheet,ws=wb.Sheets[sheet],i=wb.SheetNames.indexOf(sheet)
-    if(!ws?.['!ref']||ws['!protect']||i<0||wb.Workbook?.Sheets?.[i]?.Hidden||kind==='manual')return []
+    if(!ws?.['!ref']||ws['!protect']||i<0||wb.Workbook?.Sheets?.[i]?.Hidden)return []
+    if(kind==='manual'){
+      // Respect the existing calendar pairing rules, including its stop at
+      // the payment table. A checkbox is a task status, not a blank amount.
+      const pairs=self.ManualReader?.read({SheetNames:[sheet],Sheets:{[sheet]:ws}})?.rows||[]
+      if(!pairs.length)return []
+      return [{role:'checklist',inferred:true,title:pairs[0].kind==='annual'?'연간 업무':'인수인계 업무',
+        pairs,rows:pairs.map(p=>+p.addr.slice(1)),keys:[],inputs:[]}]
+    }
     const {s,e}=decode_range(ws['!ref'])
     const first=s.r+1,last=Math.min(first+limit-1,e.r+1,1048576)
     if(!Number.isInteger(first)||first<1||first>last)return []
@@ -133,6 +141,20 @@
       }
       if(groups.length)return groups
     }
+    const ctx={wb,ws,model,sheet,kind,code,first,last,value,block,writable,groups}
+    const specific=/^(feeTotal|feeDetail)$/.test(kind)?self.FeeBlocks:
+      /^(ledger|report|monthly|card)$/.test(kind)?self.BookBlocks:
+      /^(payroll|tax|staff|attendance|insurance|transfer|pension|careWork|carePay)$/.test(kind)?self.PeopleBlocks:null
+    self.VoucherBlocks?.detect(ctx)
+    if(!groups.length&&/^(other|payroll|tax|staff|attendance|sales|expense)$/.test(kind))self.RegisterBlocks?.detect(ctx)
+    if(!groups.length)specific?.detect(ctx)
+    if(groups.some(g=>!g.readOnly)){
+      for(const g of groups)g.method=g.readOnly?'reference':'layout'
+      return groups
+    }
+    // A printable summary can share a sheet with a regular input table.
+    const summaries=groups.splice(0)
+    for(const g of summaries)g.method='reference'
     // Unknown layouts require both a subject and a measurable field, or a
     // personnel list with entry/exit dates. Stop at the next table or total.
     const cols=Array.from({length:Math.min(64,e.c-s.c+1)},(_,j)=>encode_col(j+s.c))
@@ -182,6 +204,12 @@
         add(r,inputs,keys,primary[0].c)
       }
     }
+    if(!groups.length&&!summaries.length&&/^(tax|payroll)$/.test(kind)){
+      self.WithholdingBlocks?.detect(ctx)
+      for(const g of groups)g.method=g.readOnly?'reference':'layout'
+    }
+    if(!groups.length&&!summaries.length)self.FormPatterns?.detect(ctx)
+    groups.push(...summaries)
     return groups
   }
   self.SheetBlocks={detect}

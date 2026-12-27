@@ -15,6 +15,10 @@
 #sh-host:not([hidden]){display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;letter-spacing:normal;background:#fff;color:#1d3434;font-size:13px}
 .sh-bar,.sh-bottom,#sh-info,.sh-search{display:flex;align-items:center;gap:6px;min-width:0}
 .sh-bar{padding:5px 12px;background:#f6f8f8;border-bottom:1px solid #e4e9e7}
+#sh-host .sh-bar[hidden],#sh-window[hidden]{display:none}
+#sh-pictures{flex:1;min-height:0;overflow:auto;background:#edf1f0;overscroll-behavior:contain;padding:12px}
+#sh-pictures canvas{display:block;max-width:100%;height:auto;margin:0 auto 12px;background:#fff;cursor:zoom-in}
+#sh-pictures canvas.full{max-width:none;cursor:zoom-out}
 #writer .sh-bar input,#writer .sh-bar select,#writer .sh-bottom select,#writer .sh-bar button{font-size:13px;border:1px solid #d3dedb;border-radius:4px;line-height:1.3;min-height:29px;background:white;padding:4px 7px;margin:0;color:#203c35}
 #writer .sh-bar button{white-space:nowrap}
 #writer .sh-bar button:hover,#writer .sh-bar button[aria-pressed=true]{color:#115741;background:#e1f2eb;border-color:#aecfc2}

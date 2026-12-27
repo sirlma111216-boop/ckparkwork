@@ -83,24 +83,34 @@ async function inspect(files,root,project){
   require('../public/excel-classify.js')
   const OfficePackage=vm.runInThisContext(lib('forms-package.js')+'\nOfficePackage')
   const stats={extensions:{},types:{},categories:{},sheets:{},formats:{}}
-  let itemCheck
+  let itemCheck,pictures,protectedOutline
   if(workerData.items){
     stats.items={}
     stats.byKind={}
-    const context=vm.createContext({XLSX:X,TextDecoder,TextEncoder})
+    stats.recognition={}
+    const context=vm.createContext({XLSX:X,TextDecoder,TextEncoder,Blob,DecompressionStream,Response,URL})
     context.self=context
     context.importScripts=(...scripts)=>{
       for(const f of scripts)if(!f.startsWith('vendor/'))vm.runInContext(lib(f),context)
     }
     vm.runInContext(lib('forms-worker.js'),context)
     context.importScripts('forms-pay.js','forms-tax.js')
+    pictures=vm.runInContext('(bytes,wb)=>SheetPictures.read(bytes,wb)',context)
+    protectedOutline=vm.runInContext('ws=>FormPatterns.reference(ws)',context)
     itemCheck=vm.runInContext(`(input)=>{
       current=input
       const model=render({sheet:input.sheet,edits:[],manual:[]})
       const groups=SheetBlocks.detect(input.wb,model,input.code,input.kind)
       model.paper={hiddenRows:[]}
       SheetItems.prepare(input.wb,model,[],groups,input.legacy)
-      return model.paper.groups.length
+      return model.paper.groups.map(g=>{
+        const ws=input.wb.Sheets[model.sheet]
+        if(g.inferred&&!g.readOnly&&g.role!=='checklist'){
+          for(const {r,col} of g.items)if(ws[col+r]?.f||ws[col+r]?.F||ws['!rows']?.[r-1]?.hidden||ws['!cols']?.[XLSX.utils.decode_col(col)]?.hidden)
+            throw Error('bad input')
+        }
+        return g.role==='checklist'?'checklist':g.readOnly?g.method||'reference':g.method||'table'
+      })
     }`,context)
   }
   if(project){
@@ -139,26 +149,39 @@ async function inspect(files,root,project){
         try{current.styles=await SheetStyle.open(bytes,wb)}
         catch{count(stats.projection,'styleOpenErrors')}
       }
-      let success=true,detected=false
+      let success=true
+      const methods=new Set()
       for(const [index,name] of wb.SheetNames.entries()){
         sheetStats(wb.Sheets[name],wb.Workbook?.Sheets?.[index]?.Hidden,X,stats.sheets)
         if(itemCheck){
           const ws=wb.Sheets[name]
           const code=({ledger:'ledger',report:'report',careWork:'care',carePay:'care',card:'card',tax:'tax',transfer:'transfer',payroll:'payroll',feeDetail:'fees',feeTotal:'fees',pension:'pension'})[kind]||'workbook'
-          if(wb.Workbook?.Sheets?.[index]?.Hidden||ws['!protect'])count(stats.items,'hiddenOrProtected')
+          if(wb.Workbook?.Sheets?.[index]?.Hidden||ws['!protect']){
+            count(stats.items,'hiddenOrProtected')
+            if(!wb.Workbook?.Sheets?.[index]?.Hidden&&protectedOutline(ws).length)methods.add('protected')
+          }
           else try{
             const raw=ws[code==='report'?'E5':'D3']?.v
             const day=['report','ledger'].includes(code)&&Number.isFinite(raw)&&raw>30000&&raw<100000?
               new Date((Math.floor(raw)+(wb.Workbook?.WBProps?.date1904?1462:0)-25569)*86400000).toISOString().slice(0,10):ym+'-01'
             const n=itemCheck({...current,day,g,ym:day.slice(0,7),sheet:name,code,kind,sources:{}})
             count(stats.items,'checked')
-            if(n){count(stats.items,'withBlocks');detected=true}
+            if(n.length){count(stats.items,'withBlocks');for(const key of n)methods.add(key)}
           }catch{count(stats.items,'failed')}
         }
         if(project&&!await projection(current,name,stats.projection))success=false
       }
       if(project&&success)count(stats.projection,'files')
-      if(detected){count(stats.items,'filesWithBlocks');count(stats.byKind,kind)}
+      if(itemCheck){
+        if(!methods.size){
+          const pics=await pictures(bytes,wb)
+          if(pics.length){methods.add('image');count(stats.items,'pictureCount',pics.length)}
+        }
+        const priority=['layout','table','checklist','series','reference','columns','index','image','protected']
+        const method=priority.find(k=>methods.has(k))||'none'
+        count(stats.recognition,method)
+        if(priority.slice(0,4).includes(method)){count(stats.items,'filesWithBlocks');count(stats.byKind,kind)}
+      }
       count(stats.categories,kind)
       count(stats.types,zip?'ooxml':'biff')
       max(stats.sheets,'maxTabs',wb.SheetNames.length)
@@ -200,7 +223,7 @@ async function main(root,n,project){
   })))
   console.log(JSON.stringify(totals,null,2))
   if(Object.values(totals.types).reduce((a,b)=>a+b,0)!==files.length)throw Error('incomplete')
-  if(totals.items?.failed)throw Error('items')
+  if(totals.items?.failed||totals.types.inspect)throw Error('items')
   if(project&&(totals.projection.failed||totals.projection.success!==(totals.sheets.sheets||0)))throw Error('projection')
 }
 const args=process.argv.slice(2).filter(k=>!['--project','--items'].includes(k))

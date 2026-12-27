@@ -43,6 +43,7 @@ class SheetView {
   mount(){
     const g=this.g,m=g.model,p=this.p=m.paper
     this.entries=g.cells
+    this.clocks=new Set(p.clocks||[])
     this.pendingBlocks=new Set()
     this.blocks=new Set(p.blocks||[])
     this.readonly=p.readOnly||(['ledger','report'].includes(g.input.code)&&!m.sections.length)
@@ -59,9 +60,12 @@ class SheetView {
       <select id="sh-zoom" aria-label="확대 비율">${zooms.map(z=>`<option value="${z}"${z===this.zoom?' selected':''}>${Math.round(z*100)}%</option>`).join('')}</select></div>
       <div id="sh-info">
       ${p.preview?`<b>원본 시트 · 읽기 전용</b> ${p.day?`<button id="sh-day">${esc(p.day)} 작성하기</button>`:''}<button id="sh-return">${esc(m.copyTo||m.sheet)} 작성으로 돌아가기</button>`:
-      p.damaged?'<b>시트 데이터 손상 · 읽기 전용으로 표시합니다.</b>':this.readonly?'<b>읽기 전용 · 보호 설정 또는 작성 기준을 확인하세요.</b>':
+      p.pictures?`<b>이미지 자료 · ${p.pictures.length}장</b> <span>입력 셀이 없는 문서입니다.</span>`:
+      m.historic&&!p.readOnly?`<b>기존 시트 · ${esc(m.sheet)} 조회 중</b><span>날짜 복제와 장부 자동 반영은 꺼져 있습니다.</span><button id="sh-original">현재 시트 직접 편집</button>`:
+      p.damaged?'<b>시트 데이터 손상 · 읽기 전용으로 표시합니다.</b>':p.protected?'<b>보호된 시트 · 조회만 가능합니다.</b>':this.readonly?'<b>읽기 전용 · 보호 설정 또는 작성 기준을 확인하세요.</b>':
       m.copyTo?`<b>${esc(m.copyTo)} 새 시트</b> · 이전 거래는 비우고 작성합니다. <button id="sh-source">기존 ${esc(m.sheet)} 보기</button>`:
       g.recovery?'<b>외부 변경이 있어 임시 사본으로 열었습니다.</b>':'<span>셀을 눌러 입력 · Enter 아래로 · Tab 오른쪽으로</span>'}
+      ${p.entryTab?`<button id="sh-entry">입력표로 이동 · ${esc(p.entryTab)}</button>`:''}
       ${p.limited?'<span>일부 서식은 기본 모양으로 표시됩니다.</span>':''}
       <span id="sh-hint" role="status"></span></div>
       <div id="sh-rows" aria-label="시트별 입력 항목"></div><dialog id="sh-picker" aria-label="입력 항목 선택"></dialog>
@@ -74,6 +78,9 @@ class SheetView {
     this.win=$('sh-window')
     this.body=$('sh-canvas')
     this.edit=$('sh-edit')
+    if($('sh-original'))$('sh-original').onclick=()=>g.editOriginal(p.sheet)
+    if($('sh-entry'))$('sh-entry').onclick=()=>m.historic?g.editOriginal(p.entryTab):this.tab(p.entryTab)
+    if(p.pictures)this.pictures(p)
     $('sh-list').onchange=e=>this.tab(tabs[+e.target.value])
     $('sh-tabs').onclick=e=>{if(e.target.dataset.tab)this.tab(tabs[+e.target.dataset.tab])}
     $('sh-tabs').onwheel=e=>{if(e.deltaY&&$('sh-tabs').scrollWidth>$('sh-tabs').clientWidth){e.preventDefault();$('sh-tabs').scrollLeft+=e.deltaY}}
@@ -153,6 +160,27 @@ class SheetView {
     this.observer=new ResizeObserver(()=>this.schedule())
     this.observer.observe(this.win)
   }
+  pictures(p){
+    const frame=document.createElement('div')
+    frame.id='sh-pictures'
+    this.win.after(frame)
+    this.win.hidden=true
+    $('sh-host').querySelector('.sh-bar').hidden=true
+    for(const [i,blob] of p.pictures.entries()){
+      const canvas=document.createElement('canvas')
+      canvas.setAttribute('aria-label','원본 이미지 '+(i+1))
+      frame.append(canvas)
+      createImageBitmap(blob).then(bitmap=>{
+        try{
+          if(!canvas.isConnected)return
+          canvas.width=bitmap.width
+          canvas.height=bitmap.height
+          canvas.getContext('2d').drawImage(bitmap,0,0)
+          canvas.onclick=()=>canvas.classList.toggle('full')
+        }finally{bitmap.close()}
+      }).catch(()=>canvas.replaceWith('이미지를 표시할 수 없습니다. Excel에서 원본을 확인하세요.'))
+    }
+  }
   mode(tools){
     const g=this.g
     if(tools&&this.p.preview){
@@ -161,7 +189,7 @@ class SheetView {
       return
     }
     this.tools=tools
-    $('fs-save').disabled=!!this.p.preview
+    $('fs-save').disabled=!!(this.p.preview||this.p.pictures||g.model.historic)
     $('fs-download').disabled=!!this.p.preview
     $('sh-host').hidden=tools
     $('sh-support').hidden=!tools
@@ -186,7 +214,7 @@ class SheetView {
       $('sh-list').value=this.tabs.indexOf(this.p.name)
       return this.info('현재 시트 저장이 끝난 뒤 이동하세요.')
     }
-    if(m.copyTo||['ledger','report'].includes(g.input.code)){
+    if(m.copyTo||!m.historic&&['ledger','report'].includes(g.input.code)){
       g.recalc(()=>{g.preview=name===(m.copyTo||m.sheet)?'':name})
     }else{
       $('fs-sheet').value=m.sheets.indexOf(name)
@@ -324,9 +352,13 @@ class SheetView {
   field(addr){
     const g=this.g,p=this.p,item=p.cells[addr]||{},sheet=p.sheet
     const specific=this.entries.get(g.key({sheet,addr}))
-    const type=specific?.type||(item.date?'date':item.t==='n'||item.numeric?'number':'text')
+    const type=this.clocks.has(addr)?'time':specific?.type||(item.date?'date':item.t==='n'||item.numeric?'number':'text')
     const original=type==='date'&&Number.isFinite(item.v)&&Math.abs(item.v)<10000000?new Date((Math.floor(item.v)+(g.model.old?1462:0)-25569)*86400000).toISOString().slice(0,10):item.v??''
     const locked=this.readonly||item.lock||!!item.f||specific?.locked||g.fixedDate({sheet,addr})||p.legacy&&!p.cells[addr]&&p.css[addr]==null
+    if(type==='time'){
+      const show=x=>Number.isFinite(x)&&x>=0&&x<1?new Date(Math.round(x*86400)*1000).toISOString().slice(11,Math.round(x*86400)%60?19:16):x
+      return {sheet,addr,type,locked,original:show(original),value:show(this.change(addr)?.value??original)}
+    }
     return {sheet,addr,type,locked,original:specific?.original??original,value:this.change(addr)?.value??specific?.value??original}
   }
   choose(addr,focus=true){
@@ -390,7 +422,7 @@ class SheetView {
     if(c.locked)throw Error(addr+'은 보호된 셀입니다.')
     if(value.length>32767)throw Error(addr+' 입력 길이를 줄여 주세요.')
     const v=this.p.cells[addr]
-    if(!this.entries.has(this.g.key(c))&&(!v||v.t==='z'||!v.t)&&!v?.date&&/^-?(?:[1-9]\d{0,14}|0)(?:\.\d+)?$/.test(value.replaceAll(',','')))c.type='number'
+    if(c.type!=='time'&&!this.entries.has(this.g.key(c))&&(!v||v.t==='z'||!v.t)&&!v?.date&&/^-?(?:[1-9]\d{0,14}|0)(?:\.\d+)?$/.test(value.replaceAll(',','')))c.type='number'
     const raw=this.g.raw(c,value)
     return {c,value:c.type==='number'?raw:value}
   }

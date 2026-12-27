@@ -5,8 +5,14 @@
   const filled=v=>v!=null&&String(v).trim()!==''
   const init=new Set(['이전 자료 비움','잔액 이월','항목 유지','작성일'])
   const position=a=>Number(a.match(/\d+$/)?.[0])
+  function clock(value){
+    if(!Number.isFinite(value)||value<0||value>=1)return value
+    const sec=Math.round(value*86400)%86400
+    return [Math.floor(sec/3600),Math.floor(sec/60)%60,...(sec%60?[sec%60]:[])].map(n=>String(n).padStart(2,'0')).join(':')
+  }
   function iso(v,old){
-    if(/^(?:[1-9]|[12]\d|3[01])$/.test(String(v)))return String(v).padStart(2,'0')+'일'
+    const day=String(v).match(/^([1-9]|[12]\d|3[01])(?:\([가-힣·]{1,12}\))?$/)
+    if(day)return day[1].padStart(2,'0')+'일'
     if(typeof v==='number'&&v>=1&&v<2957000)return new Date((Math.floor(v)+(old?1462:0)-25569)*86400000).toISOString().slice(0,10)
     const d=String(v||'').trim().match(/^(\d{4})[년./-]\s*(\d\d?)[월./-]\s*(\d\d?)(?:\D|$)/)
     return d?d[1]+'-'+d[2].padStart(2,'0')+'-'+d[3].padStart(2,'0'):''
@@ -71,6 +77,26 @@
     const list=[],occupied=new Set(),collapsed=new Set()
     for(const group of groups){
       const {rows,keys,inputs,role,title,focus,inferred}=group
+      if(role==='outline'){
+        if(paper){
+          const items=group.points.map(a=>{
+            const r=position(a),col=a.slice(0,-String(r).length)
+            const label=String(ws[a]?.f?ws[a]?.w||value(a)||'계산 결과':value(a)??'').trim().slice(0,100)
+            return {r,col,label,complete:true}
+          })
+          list.push({title,role,inputs,keys,items,count:items.length,inferred:true,readOnly:true,method:group.method})
+        }
+        continue
+      }
+      if(role==='checklist'){
+        if(paper){
+          const items=group.pairs.map(({addr,title,date})=>({
+            r:+addr.slice(1),label:title,day:date,col:addr[0],complete:value(addr)==='☑',partial:false,blank:false
+          }))
+          list.push({title,role,inputs,keys,items,count:items.filter(x=>x.complete).length,inferred:true})
+        }
+        continue
+      }
       const items=[]
       let count=0
       const dateCol=group.dateColumn||(keys[0]==='S'&&inputs.includes('C')?'C':'')
@@ -90,17 +116,22 @@
           }
         }
         if(!paper)continue
-        const candidates=inputs.filter(c=>!locked(c+r))
-        if(!candidates.length||(!active&&keys.every(c=>locked(c+r))))continue
+        const candidates=group.readOnly?inputs:inputs.filter(c=>!locked(c+r)&&(!inferred||!legacy||ws[c+r]))
+        if(!candidates.length||!group.readOnly&&!active&&keys.every(c=>!candidates.includes(c))){
+          if(complete)count--
+          continue
+        }
         const used=inputs.filter(c=>filled(value(c+r)))
-        const label=used.filter(c=>!keys.includes(c)).concat(used.filter(c=>keys.includes(c)))
-          .map(c=>amount(value(c+r)).trim().slice(0,42)).slice(0,4).join(' · ')
+        const labels=(group.labelColumns||[]).filter(c=>filled(value(c+r))&&!ws['!cols']?.[XLSX.utils.decode_col(c)]?.hidden)
+        const label=[...new Set([...labels,...used.filter(c=>!keys.includes(c)),...used.filter(c=>keys.includes(c))])]
+          .map(c=>amount(group.timeColumns?.includes(c)?clock(value(c+r)):value(c+r)).trim().slice(0,42)).slice(0,4).join(' · ')
+        if(group.timeColumns)for(const c of group.timeColumns)(paper.clocks||=[]).push(c+r)
         const day=dateCol?iso(value(dateCol+(r+(group.dateOffset||0))),model.old):''
         const col=candidates.includes(focus)?focus:candidates[0]
         const jump=!active&&filled(value(col+r))?candidates.find(c=>keys.includes(c)&&!filled(value(c+r)))||col:col
-        items.push({r,label:label.slice(0,110),day,col:jump,complete,partial:partial&&!complete,blank:!used.length})
+        items.push({r,label:label.slice(0,110),day,col:jump,complete,partial:partial&&!complete,blank:!used.length&&!labels.length&&!group.readOnly})
       }
-      if(items.length)list.push({title,role,inputs,keys,items,count,inferred:!!inferred})
+      if(items.length)list.push({title,role,inputs,keys,items,count,inferred:!!inferred,readOnly:!!group.readOnly,method:group.method})
     }
     for(const r of occupied){collapsed.delete(r);hide.delete(r)}
     for(const r of show.get(sheet)||[]){collapsed.delete(r);hide.delete(r)}

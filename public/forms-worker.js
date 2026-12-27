@@ -3,6 +3,8 @@ self.FormDrivers=Object.create(null)
 let primary
 importScripts('vendor/xlsx.full.min.js','excel-match.js','forms-package.js','forms-daily.js','forms-fees.js','forms-settle.js')
 importScripts('sheet-calc.js','sheet-style.js','sheet-model.js','sheet-blocks.js','sheet-items.js')
+importScripts('manual-reader.js','blocks-fees.js','blocks-books.js','blocks-people.js','blocks-patterns.js','sheet-pictures.js')
+importScripts('blocks-register.js','blocks-vouchers.js','blocks-withholding.js')
 
 // Reference workbooks remain in this worker. Project the active sheet locally.
 const cache=new WeakMap(),extract=ExcelMatch.extract
@@ -17,7 +19,14 @@ let current
 // range of ordinary cells. Any other address is reachable via direct entry.
 FormDrivers.workbook=({wb,sheet,cell})=>{
   const active=wb.Workbook?.Views?.[0]?.activeTab
-  sheet=sheet||(!wb.Workbook?.Sheets?.[active]?.Hidden&&wb.SheetNames[active])||wb.SheetNames.find((_,i)=>!wb.Workbook?.Sheets?.[i]?.Hidden)||wb.SheetNames[0]
+  if(!sheet){
+    const visible=wb.SheetNames.filter((_,i)=>!wb.Workbook?.Sheets?.[i]?.Hidden)
+    sheet=visible.includes(wb.SheetNames[active])?wb.SheetNames[active]:visible[0]||wb.SheetNames[0]
+    // A protected front page can contain just shapes. Do not override an
+    // explicit choice, a matched date tab or a sheet with visible contents.
+    if(wb.Sheets[sheet]?.['!protect']&&!FormPatterns.reference(wb.Sheets[sheet]).length)
+      sheet=visible.find(n=>FormPatterns.reference(wb.Sheets[n]).length)||sheet
+  }
   const ws=wb.Sheets[sheet],rows=[]
   const range=XLSX.utils.decode_range(ws['!ref']||'A1')
   const notes=['표에 없는 칸은 직접 입력에서 셀 주소를 추가하세요. 수식은 Excel에서 열 때 다시 계산됩니다.']
@@ -73,7 +82,7 @@ function render(job){
       suggest:suggest==null?undefined:display(suggest),reason:reason||'',formula:!copyNumber&&!!(c?.f||c?.F)}
   }
   const period=!job.sheet&&(code==='workbook'||current.kind==='careWork')?SheetItems.periodSheet(wb,current.day):''
-  const ctx={...current,sheet:job.sheet||period,edits:job.edits,cell,value}
+  const ctx={...current,sheet:job.sheet||current.pictures?.[0]?.sheet||period,edits:job.edits,cell,value}
   let model
   try{model=FormDrivers[code](ctx)}catch(e){
     // A valid workbook may not be a supported automation template.
@@ -115,6 +124,11 @@ async function read(file,kind,main=false){
   if(!wb.SheetNames.length)throw Error('empty')
   if(main){
     primary={legacy:bytes[0]===0xd0}
+    if(!wb.SheetNames.some(n=>Object.keys(wb.Sheets[n]).some(a=>{
+      if(a[0]==='!')return false
+      const c=wb.Sheets[n][a]
+      return c?.f||c?.F||c?.v!=null&&c.v!==''
+    })))primary.pictures=await SheetPictures.read(bytes,wb)
     try{primary.styles=await SheetStyle.open(bytes,wb)}catch{}
   }
   return wb
@@ -142,6 +156,14 @@ self.onmessage=async({data:job})=>{
     }
     const model=render(job)
     model.paper=await SheetModel.project(current,model,job)
+    if(current.pictures?.length){
+      const pictures=current.pictures.filter(p=>p.sheet===model.paper.sheet)
+      if(pictures.length){
+        model.paper.pictures=pictures.map(p=>p.blob)
+        model.paper.readOnly=true
+      }
+    }
+    model.historic=['ledger','report'].includes(current.code)&&!model.copyTo&&!model.sections.length
     if(model.paper.damaged){
       model.issues.unshift('시트 내부 데이터가 손상되어 읽기 전용으로 표시합니다. Excel에서 복구한 별도 사본을 사용하세요.')
       if(job.edits.length&&!job.preview)throw Error('damaged')
@@ -151,7 +173,11 @@ self.onmessage=async({data:job})=>{
         for(const s of model.sections)for(const row of s.rows)for(const c of row)if(c?.addr)c.locked=true
       }
     }
-    if(!model.paper.readOnly){
+    if(!model.paper.damaged&&!job.preview&&current.wb.Sheets[model.sheet]?.['!protect']&&model.paper.visible.includes(model.sheet)){
+      const protectedGroups=FormPatterns.reference(current.wb.Sheets[model.sheet])
+      model.paper.protected=true
+      SheetItems.prepare(current.wb,model,[],protectedGroups,current.legacy)
+    }else if(!model.paper.readOnly){
       let groups=[]
       try{groups=SheetBlocks.detect(current.wb,model,current.code,current.kind)}catch{
         model.notes.push('입력 범위를 자동으로 찾지 못했습니다. 원본 양식에서 범위를 지정하세요.')
@@ -160,6 +186,22 @@ self.onmessage=async({data:job})=>{
       SheetItems.prepare(current.wb,model,job.edits,[...groups,...custom],current.legacy)
       if(!current.legacy&&!model.copyTo&&current.kind==='monthly')
         model.formulaCaches=SheetItems.totals(current.wb,model,job.edits)
+    }
+    // Some files open on a cover or summary. Keep it visible and offer a
+    // direct link to the first tab with actual inputs, without staging edits.
+    if(!job.preview&&!model.copyTo&&!model.paper.damaged&&!model.paper.pictures&&!job.edits.length&&
+      !model.paper.groups?.some(g=>!g.readOnly)&&model.paper.visible.length>1){
+      if(current.entryTab===undefined){
+        current.entryTab=''
+        for(const sheet of model.paper.visible){
+          if(sheet===model.sheet||current.wb.Sheets[sheet]?.['!protect'])continue
+          try{
+            const candidates=SheetBlocks.detect(current.wb,{sheet,sections:[]},'workbook',current.kind)
+            if(candidates.some(g=>!g.readOnly&&g.rows.length)){current.entryTab=sheet;break}
+          }catch{}
+        }
+      }
+      if(current.entryTab!==model.sheet)model.paper.entryTab=current.entryTab
     }
     postMessage({model})
   }catch(error){

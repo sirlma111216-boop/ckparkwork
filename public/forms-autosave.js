@@ -84,7 +84,7 @@ class FormAutoSave {
       this.expected=next.hash
       this.saved=v
       this.written=true
-      if(g.flow&&v===this.version){
+      if(g.flow&&!model.historic&&!model.generic&&v===this.version){
         this.status('경리일보 저장 완료 · 연관 장부 확인 중')
         const edited=values.filter(x=>x.sheet===model.sheet&&['직접 입력','자동 작성','제안 반영'].includes(x.source)).map(x=>x.addr)
         await g.flow.sync(next,model.copyTo||model.sheet,edited)
