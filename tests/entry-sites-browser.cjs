@@ -34,7 +34,7 @@ run(async({p,valid})=>{
   }
   const transaction=async(role,amount,account='국민',dupe=false)=>{
     await p.click('#sh-rows [data-role="'+role+'"]')
-    if(!originals&&account==='새마을')await p.fill('#eg-custom','테스트 별칭')
+    if(!originals&&account==='새마을')await p.fill('#eg-custom','선택 전 임시 입력')
     await p.selectOption('#eg-account',account)
     await p.fill('#eg-category','가상계정')
     await p.fill('#eg-detail','모의 거래')
@@ -84,7 +84,7 @@ run(async({p,valid})=>{
     await transaction('expense',3750,'국민',true)
     const n=await transaction('expense',2000,'새마을')
     const saved=load(await exportCopy()).Sheets['2026.12']
-    if(!originals)assert.equal(saved['W'+n].v,'계좌명 테스트 별칭')
+    if(!originals)assert.equal(saved['W'+n]?.v,undefined)
     assert.deepEqual([saved['S'+n]?.v,saved['S'+sumE]?.v,saved['O'+bank]?.v],[2000,5750,3750])
     await valid()
     console.log('verified',g,i,e,n)

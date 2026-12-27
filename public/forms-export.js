@@ -331,6 +331,104 @@ const FormExport=(()=>{
     for(const [path,content] of Object.entries(data))await pkg.write(path,content)
     return pkg.blob('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
   }
+  // Expand only a verified ledger. Reuse hidden slots first. For a full
+  // template, insert before the subtotal, retaining the parallel columns.
+  function expandFunds(doc,book,name,config){
+    editable(doc)
+    const {site,at,slot,tag:label,detail}=config
+    const fail=n=>{throw Error('계좌 행을 추가하지 않았습니다. 자금현황의 합계와 병합 범위를 확인하세요. (검사 '+n+')')}
+    const table=one(doc,'sheetData'),row=r=>tag(table,'row').find(n=>+get(n,'r')===r)
+    const limit=detail?34:site?22:7,first=site?7:5
+    const sums=detail?['S']:site?['K','O','S']:['E','F','G']
+    const total=row(at)
+    if(!total||at<=first||at>=(detail?348:90)||!label||label.length>160)fail(1)
+    const sumCells=sums.map(c=>tag(total,'c').find(x=>get(x,'r')===c+at))
+    if(!sumCells.every(x=>x&&one(x,'f')&&/^SUM\(/i.test(one(x,'f').textContent)))fail(2)
+    const merges=one(doc,'mergeCells'),dest=slot||at
+    if(!merges)fail(3)
+    let source=detail||dest-1
+    while(!detail&&source>=first&&!tag(row(source)||table,'c').some(x=>get(x,'r')===sums[2]+source&&one(x,'f')))source--
+    if(source<first||!row(source))fail(4)
+    const sample=row(source)
+    const blocks=tag(merges,'mergeCell').filter(m=>{
+      const ref=get(m,'ref').split(':')
+      return number(ref[0])===source&&number(ref[1])===source&&colNum(ref[1])<=limit
+    })
+    if(!slot){
+      const shift=s=>s.replace(/(\$?[A-Z]{1,3}\$?)(\d+)\b/g,(v,c,n)=>+n>=at?c+(+n+1):v)
+      if(one(doc,'tableParts')||one(doc,'dataValidations'))fail(5)
+      for(const f of tag(doc,'f')){
+        if(get(f,'t')==='shared'){
+          if(get(f,'ref')===get(f.parentNode,'r')){
+            for(const attr of ['t','ref','si'])f.removeAttribute(attr)
+          }else if(number(get(f.parentNode,'r'))<at&&shift(f.textContent)===f.textContent&&shift(get(f,'ref'))===get(f,'ref'))continue
+        }
+        if(get(f,'t')&&get(f,'t')!=='normal')fail(6)
+        if(f.textContent.includes('!'))continue
+        if(/["\[\]]/.test(f.textContent))fail(7)
+        f.textContent=shift(f.textContent)
+      }
+      for(const cell of sumCells){
+        const f=one(cell,'f'),old=f.textContent
+        f.textContent=old.replace(/(:\$?[A-Z]+\$?)(\d+)\)/,(_,c,n)=>+n===at-1?c+at+')':fail(8))
+        if(old===f.textContent)fail(9)
+      }
+      for(const node of tag(doc,'row')){
+        const r=+get(node,'r')
+        if(r<at)continue
+        node.setAttribute('r',r+1)
+        for(const c of tag(node,'c'))c.setAttribute('r',shift(get(c,'r')))
+      }
+      for(const key of ['mergeCell','dimension','hyperlink','autoFilter','conditionalFormatting','selection']){
+        for(const el of tag(doc,key))for(const attr of ['ref','sqref','activeCell'])
+          if(get(el,attr))el.setAttribute(attr,shift(get(el,attr)))
+      }
+      for(const def of tag(book,'definedName')){
+        const prefix="'"+name.replaceAll("'","''")+"'!"
+        if(def.textContent.startsWith(prefix))def.textContent=prefix+shift(def.textContent.slice(prefix.length))
+      }
+      const fresh=sample.cloneNode(false)
+      fresh.setAttribute('r',at)
+      table.insertBefore(fresh,total)
+    }else{
+      const spare=row(slot)
+      if(!site||!spare||slot>=at||slot<first||tag(spare,'c').some(c=>colNum(get(c,'r'))<=limit&&(one(c,'v')||one(c,'is')||one(c,'f'))))fail(10)
+      for(const m of tag(merges,'mergeCell')){
+        const [a,b]=get(m,'ref').split(':')
+        if(number(a)<=slot&&number(b)>=slot&&colNum(a)<=limit){
+          if(number(a)!==slot||number(b)!==slot||colNum(b)>limit)fail(11)
+          m.remove()
+        }
+      }
+    }
+    const destRow=row(dest)
+    destRow.removeAttribute('hidden')
+    destRow.removeAttribute('spans')
+    for(const cell of tag(sample,'c')){
+      const addr=get(cell,'r')
+      if(colNum(addr)>limit)continue
+      const c=cellNode(doc,addr.replace(/\d+$/,dest))
+      if(get(cell,'s'))c.setAttribute('s',get(cell,'s'))
+    }
+    for(const m of blocks){
+      const clone=m.cloneNode(false)
+      clone.setAttribute('ref',get(m,'ref').replace(/\d+/g,dest))
+      merges.appendChild(clone)
+    }
+    if(detail&&!blocks.some(m=>get(m,'ref').startsWith('A')))
+      merges.appendChild(element(merges,'mergeCell',{ref:'A'+dest+':B'+dest}))
+    merges.setAttribute('count',tag(merges,'mergeCell').length)
+    if(detail)return
+    setValue(doc,{addr:'A'+dest,raw:label})
+    const opening=site?'G':'D'
+    setValue(doc,{addr:opening+dest,raw:0})
+    const amount=cellNode(doc,sums[2]+dest)
+    amount.removeAttribute('t')
+    const f=element(amount,'f'),v=element(amount,'v')
+    f.textContent=opening+dest+'+'+sums[0]+dest+'-'+sums[1]+dest
+    v.textContent='0'
+    amount.replaceChildren(f,v)
+  }
   async function create(file,plan){
     const {edits=[],sheet,copyTo,formulaCache,formulaCaches=[],clearOnCopy,resetMonth,rowVisibility=[]}=plan
     const standalone=plan.standalone===true
@@ -426,6 +524,32 @@ const FormExport=(()=>{
       else if(item.external===true)cacheTotals(await editDoc(name),item.values)
     }
     if(formulaCache&&changed.has(active))cacheTotals(changed.get(active),formulaCache)
+    if(plan.addFunds?.length){
+      const cut=Math.min(...plan.addFunds.filter(x=>!x.slot).map(x=>x.at))
+      if(Number.isFinite(cut)){
+        const path=list.find(t=>t.name===active).path
+        // References from other sheets or drawing anchors below the insertion
+        // point would require a workbook-wide relocation, not a local edit.
+        const stop=()=>{throw Error('다른 시트의 참조 또는 개체 위치가 바뀔 수 있어 계좌 추가를 중단했습니다.')}
+        if(!copyTo)for(const t of list){
+          if(t.name===active||!/\/worksheet$/.test(get(t.rel,'Type')))continue
+          const raw=await pkg.text(t.path)
+          if(!raw.includes(active))continue
+          for(const f of tag(parse(raw),'f')){
+            const v=f.textContent
+            if(v.includes("'"+active+"'!")||v.includes(active+'!'))stop()
+          }
+        }
+        if(pkg.entries.has(relPath(path))){
+          for(const rel of tag(parse(await pkg.text(relPath(path))),'Relationship')){
+            if(!/\/(drawing|comments)$/.test(get(rel,'Type')))continue
+            const data=parse(await pkg.text(part(path,get(rel,'Target'))))
+            if(tag(data,'comment').some(n=>number(get(n,'ref'))>=cut)||tag(data,'row').some(n=>+n.textContent>=cut-1))stop()
+          }
+        }
+      }
+      for(const config of plan.addFunds)expandFunds(await editDoc(active),book,active,config)
+    }
     if(standalone)return singleSheet(pkg,book,list,plan,changed.get(active))
     const index=list.findIndex(t=>t.name===active&&!['hidden','veryHidden'].includes(get(t.node,'state')))
     if(index>=0&&!plan.feeFixes){

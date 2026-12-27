@@ -68,9 +68,12 @@
       if(slot)Object.assign(account,slot)
     }
     const free=slots.filter(s=>!s.name).sort((a,b)=>Number(a.hidden)-Number(b.hidden)||a.r-b.r)[0]
-    const r=accounts.find(a=>a.r)?.r||free?.r
+    const block=model.fundLayout?.[role]
+    const append=block&&block.total===block.last+1&&block.total<347&&{r:block.total,a:'A'+block.total,append:true}
+    if(append)for(const a of accounts)if(!a.r)Object.assign(a,append)
+    const r=accounts.find(a=>a.r)?.r||free?.r||append?.r
     const reason=!r?'선택할 수 있는 계좌에 빈 행이 없습니다. 원본 행 목록에서 기존 거래를 확인하세요. 새 행이 필요하면 Excel에서 해당 계좌의 합계 범위 안에 추가하세요.':''
-    return {site:true,isIncome,r,accounts,rows,anchor,reason,free}
+    return {site:true,isIncome,r,accounts,rows,anchor,reason,free:free||append}
   }
   function resolve(info,data){
     const raw=trim(data.custom),key=info.site?bank(raw):clean(raw)
@@ -79,7 +82,7 @@
     const match=info.accounts.find(a=>a.tag===key||clean(a.label)===clean(raw))
     if(match)return match
     if(!key||/^(소계|합계|총계|예금계|가용현금)$/.test(key))return
-    if(info.site&&!info.free)return selected&&{...selected,alias:raw}
+    if(info.site&&!info.free)return
     return {...info.free,tag:raw,custom:true}
   }
   function sitePlan(v,info,data,expected){
@@ -97,9 +100,9 @@
       return at('C')===day&&money(at('S'))===amount&&(!other||other===bank(account.tag))&&at('G')===clean(category)&&at('K')===clean(detail)
     })
     const values={C:day,G:category,K:detail,S:amount,W:trim(data.note)}
-    if(account.alias)values.W=['계좌명 '+account.alias,values.W].filter(Boolean).join(' · ')
     if(!account.name)values.A=account.tag
-    const changes=Object.entries(values).filter(([,val])=>val!=='').map(([c,val])=>v.parse(c+r,String(val)))
+    const changes=Object.entries(values).filter(([,val])=>val!=='').map(([c,val])=>account.append?
+      {c:{addr:c+r,type:c==='S'?'number':c==='C'?'date':'text'},value:val}:v.parse(c+r,String(val)))
     return {r,changes,duplicate}
   }
   function inspect(v,group){
@@ -159,8 +162,9 @@
     if(!isIncome&&(!category||!payee||!detail))throw Error('계정과목, 업체명, 지출 내역을 입력하세요.')
     if(!isIncome&&/^(소계|합계|총계|예금대체|계좌간(?:이체|대체)|계좌대체)$/.test(clean(category)))
       throw Error('계좌 간 이동은 예금대체 항목에 입력하세요.')
-    const values=isIncome?{A:account.tag,B:kind,D:detail,G:amount,H:trim(data.note)}:
-      {A:account.tag,B:category,D:payee,E:detail,G:amount,H:trim(data.bank),J:trim(data.note)}
+    const name=account.label&&clean(account.label)===account.tag?account.label:account.tag
+    const values=isIncome?{A:name,B:kind,D:detail,G:amount,H:trim(data.note)}:
+      {A:name,B:category,D:payee,E:detail,G:amount,H:trim(data.bank),J:trim(data.note)}
     const duplicate=rows.find(i=>{
       const at=c=>clean(v.field(c+i).value)
       return money(at('G'))===amount&&(!at('A')||at('A')===clean(account.tag)||at('A').split('(')[0]===account.tag)&&
@@ -223,8 +227,7 @@
       const amount=money($('eg-amount').value)
       const custom=trim($('eg-custom').value)
       const account=resolve(info,{account:$('eg-account').value,custom})
-      const hint=account?.custom?' · 새 계좌는 명세에 기록됩니다. 자금현황의 계좌별 합산을 확인하세요.':
-        account?.alias?' · 직접 입력한 계좌명은 비고에 저장됩니다.':''
+      const hint=account?.custom?' · 자금현황에 신규 계좌 추가 · 기초잔액 0원 (수정 가능)':account?.append?' · 새 거래 행 추가':''
       if(site){
         if(custom&&!account&&!info.free){
           $('eg-preview').textContent='독립된 빈 행이 없습니다. 실제 반영할 계좌를 목록에서 선택하면 입력한 계좌명은 비고에 기록됩니다.'
@@ -244,7 +247,7 @@
     form.oninput=e=>{
       if(e.target===confirm)return
       if(e.target.id==='eg-custom')$('eg-account').value=''
-      if(e.target.id==='eg-account'&&(!site||info.free||resolve(info,{custom:$('eg-custom').value})))$('eg-custom').value=''
+      if(e.target.id==='eg-account')$('eg-custom').value=''
       if(e.target.id==='eg-customKind')$('eg-kind').value=''
       if(e.target.id==='eg-kind')$('eg-customKind').value=''
       confirm.checked=false
@@ -258,7 +261,7 @@
     $('eg-cancel').onclick=()=>panel.close()
     $('eg-account').focus({preventScroll:true})
     let submitted=false
-    form.onsubmit=e=>{
+    form.onsubmit=async e=>{
       e.preventDefault()
       if(submitted||!panel.open)return
       try{
@@ -271,12 +274,19 @@
         }
         submitted=true
         $('eg-submit').disabled=true
+        const choice=resolve(info,data)
+        if(choice.custom||choice.append){
+          $('eg-cancel').disabled=true
+          $('eg-preview').textContent='계좌와 합계를 검산하고 있습니다…'
+          await v.g.addLedgerAccount(choice,result,group.role,!!site)
+          return
+        }
         v.record(result.changes)
         panel.close()
         owner.shown.add(result.r)
         v.layout()
         v.go((site?'S':'G')+result.r)
-      }catch(err){alert.textContent=err.message;alert.hidden=false}
+      }catch(err){submitted=false;$('eg-submit').disabled=$('eg-cancel').disabled=false;preview();alert.textContent=err.message;alert.hidden=false}
     }
   }
   self.EntryGuide={inspect,plan,mount}

@@ -33,7 +33,7 @@
     }
     if(blocks.length!==2||blocks[0].end>=blocks[1].first)return
     const top=blocks[0].first-4
-    if(top<8||top>18||!/총계|가용자금/.test(text(s,'A'+top)))return
+    if(top<8||top>89||!/총계|가용자금/.test(text(s,'A'+top)))return
     const end=/예금계/.test(text(s,'A'+(top-1)))?top-1:top
     const accounts=new Map(),totals=[0,0,0,0]
     for(let r=7;r<end;r++){

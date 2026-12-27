@@ -79,6 +79,68 @@ class FormGrid {
     else this.edits.set(key,{sheet:c.sheet,addr:c.addr,type:c.type,raw,value,original:c.original,source})
     this.dirty=true
   }
+  async addLedgerAccount(choice,result,role,site){
+    const layout=this.model.fundLayout
+    const tag=choice.tag,day=this.input.day
+    if(!layout||this.input.siteConflict||!/\.(xlsx|xlsm)$/i.test(this.input.file.name)||this.preview||
+       this.working||this.auto?.running||this.auto?.blocked||this.model.paper.damaged)
+      throw Error('저장을 마친 뒤 편집 가능한 XLSX 경리일보에서 다시 시도하세요.')
+    const key=v=>String(v).replace(/\s/g,'')
+    const id=v=>site?key(v).replace(/새마을금고/g,'새마을').replace(/은행|[()]/g,''):key(v).split('(')[0]
+    const funds=m=>m.sections.find(s=>s.title==='계정별 자금 현황')?.rows.filter(r=>r[2]?.addr)||[]
+    if(!id(tag)||/합계|총계|예금계|가용현금/.test(key(tag))||choice.custom&&funds(this.model).some(r=>id(r[0])===id(tag)))
+      throw Error('기존 계좌와 구분할 수 있는 계좌명을 입력하세요.')
+    const addFunds=[]
+    if(choice.append)addFunds.push({site,at:result.r,detail:layout[role].first,tag})
+    if(choice.custom)addFunds.push({site,at:layout.at,slot:layout.slot,tag})
+    const shift=choice.custom&&!layout.slot?1:0
+    const sheet=this.model.copyTo||this.model.sheet
+    const row=result.r+shift
+    const old=this.worker
+    const next=Object.create(this)
+    this.working=true
+    clearTimeout(this.timer)
+    clearTimeout(this.auto?.timer)
+    const panel=this.root.querySelector('#sh-picker')
+    panel.inert=true
+    try{
+      // Materialize the current draft in memory. No disk write until a fresh
+      // worker has parsed the new structure and verified the posting.
+      const blob=await FormExport.create(this.input.file,{...this.changes(),addFunds})
+      const file=new File([blob],this.input.file.name,{type:blob.type})
+      Object.assign(next,{worker:new Worker('forms-worker.js'),input:{...this.input,file},sheet,cleanMonth:false,
+        edits:new Map(),manual:[],dirty:false})
+      for(const {c,value} of result.changes){
+        const addr=c.addr.replace(/\d+$/,row)
+        next.set({sheet,addr,type:c.type,original:''},value,'직접 입력')
+      }
+      const model=await next.request(next.input)
+      const account=funds(model).find(r=>id(r[0])===id(tag))
+      const target=account?.[role==='income'?2:3]
+      const posted=model.derivedEdits?.find(e=>e.addr===target?.addr&&e.sheet===sheet)
+      const amount=next.edits.get(next.key({sheet,addr:(site?'S':'G')+row}))?.raw
+      const pos=target?.addr.slice(1)
+      const balance=model.formulaCache?.[(site?'S':'G')+pos]
+      if(!posted||!Number.isSafeInteger(amount)||posted.raw!==(Number(target.original)||0)+amount||
+        !Number.isSafeInteger(balance)||choice.custom&&balance!==(role==='income'?amount:-amount)||
+        model.sheet!==sheet||model.copyTo||model.generic||model.historic||model.paper.damaged||
+        !model.rowGroups.some(g=>g.role===role&&g.rows.includes(row)))
+        throw Error('계좌별 합산을 확인할 수 없어 추가하지 않았습니다. 기존 거래와 자금현황을 대조하세요.')
+      if(!panel.open||this.auto?.disposed||this.input.day!==day)throw Error('입력 창이 닫혔습니다.')
+      panel.close()
+      old.terminate()
+      Object.assign(this,{worker:next.worker,input:next.input,sheet,edits:next.edits,manual:[],cleanMonth:false,
+        model,dirty:true,needsRefresh:false,working:false})
+      this.auto?.changed()
+      this.paint()
+      this.view.go(target.addr)
+    }finally{
+      if(next.worker!==this.worker)next.worker.terminate()
+      panel.inert=false
+      this.working=false
+      if(this.auto?.pending&&!this.auto.timer)this.auto.timer=setTimeout(()=>this.auto.flush(),950)
+    }
+  }
   async prepareCopy(){
     if(!this.model.copyTo)return
     for(const c of this.cells.values()){
@@ -286,7 +348,7 @@ class FormGrid {
     this.working=true
     this.root.querySelector('.fs-work').inert=true
     try{
-      await SheetStore.commit([[this.draftId,{...this.recovery,draft:true,cleanMonth:!!this.cleanMonth,changes:[...this.edits],sheet:this.sheet,manual:this.manual}]])
+      await SheetStore.commit([[this.draftId,{...this.recovery,original:this.input.file,draft:true,cleanMonth:!!this.cleanMonth,changes:[...this.edits],sheet:this.sheet,manual:this.manual}]])
       this.dirty=false
       $('fs-progress').textContent='이 기기에 임시 저장됨 · '+this.edits.size+'칸'
     }catch{alert('저장 공간을 확인하세요. 닫기 전에 엑셀 사본을 내려받아 주세요.')}

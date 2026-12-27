@@ -51,7 +51,7 @@
     let pay=0,end
     for(let i=5;i<=350;i++){
       const caption=clean(s['A'+i]?.v)
-      if(i<20&&/예금계|^총계/.test(caption)&&s['E'+i]?.f&&end==null)end=i-1
+      if(i<90&&/예금계|^총계/.test(caption)&&s['E'+i]?.f&&end==null)end=i-1
       if(i>=20&&/지출내역/.test(caption))pay=i
       const f=clean(s['G'+i]?.f).toUpperCase().replace(/\$/g,'')
       const m=/^SUM\(G(\d+):G(\d+)\)$/.exec(f)

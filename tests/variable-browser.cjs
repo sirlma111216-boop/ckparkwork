@@ -10,12 +10,15 @@ function book(records){
     const s={'!ref':range,'!rows':[]}
     for(const [a,v] of Object.entries(cells))s[a]=typeof v==='object'?v:{v,t:typeof v==='number'?'n':'s'}
     for(const r of hidden)s['!rows'][r-1]={hidden:true,hpt:19}
+    if(n==='12.22')s['!merges']=['A5:C5','A6:C6','A7:C7','A8:C8'].map(X.utils.decode_range)
     X.utils.book_append_sheet(wb,s,n)
   }
   return Array.from(X.write(wb,{type:'buffer',bookType:'xlsx'}))
 }
 const ledger=book([['12.22','A1:J38',{
   D3:serial-1,E4:'수입',F4:'지출',A5:'현금',D5:300,E5:20,F5:10,G5:fx('D5+E5-F5',310),
+  A6:'기존',D6:0,G6:fx('D6+E6-F6',0),A7:'예금계',D7:0,E7:fx('SUM(E6:E6)',0),F7:fx('SUM(F6:F6)',0),G7:fx('SUM(G6:G6)',0),
+  A8:'가용현금',D8:300,E8:fx('E5+E7',20),F8:fx('F5+F7',10),G8:fx('G5+G7',310),
   A20:'현금',B20:'12/22 가상 이전 고객 간병비',G20:20,H20:'이전 비고',B21:'카드수입',
   G24:fx('SUM(G20:G23)',20),G25:10,B25:'전일 이체',G28:fx('SUM(G25:G27)',10),
   A29:'지출내역',B30:'전일 과목',D30:'전일 업체',E30:'전일 거래',G30:10,
@@ -49,6 +52,9 @@ run(async({p,width,writes,valid})=>{
   await open('ledger',ledger,'2026-12-22')
   await count('income','1건')
   await count('expense','1건')
+  const ordinary=X.read(Uint8Array.from(ledger),{type:'array',cellStyles:true})
+  for(const addr of ['G25','G35'])delete ordinary.Sheets['12.22'][addr]
+  await open('ledger',Array.from(X.write(ordinary,{type:'buffer',bookType:'xlsx'})),'2026-12-22')
   for(const role of ['income','expense']){
     await p.click('[data-role="'+role+'"]')
     await p.selectOption('#eg-account','현금')
@@ -62,10 +68,13 @@ run(async({p,width,writes,valid})=>{
     }
     await p.fill('#eg-amount','123')
     await p.click('#eg-submit')
+    await p.waitForFunction(()=>!document.querySelector('#sh-picker[open]')||document.querySelector('#eg-error:not([hidden])'))
+    assert.equal(await p.locator('#eg-error:not([hidden])').count(),0,await p.locator('#eg-error').allTextContents().then(a=>a.join()))
     await count(role,'2건')
   }
   const copy=(await written()).Sheets['12.22']
-  assert.deepEqual([copy.A22.v,copy.B22.v,copy.A31.v,copy.G31.v],['테스트 계좌','신규수입','테스트 계좌',123])
+  assert.deepEqual([copy.A23.v,copy.B23.v,copy.A32.v,copy.G32.v],['테스트 계좌','신규수입','테스트 계좌',123])
+  assert.deepEqual([copy.A7.v,copy.E7.v,copy.F7.v,copy.G7.v,copy.G8.f],['테스트 계좌',123,123,0,'SUM(G6:G7)'])
   await open('ledger',ledger)
   await count('income','0건')
   await count('expense','0건')

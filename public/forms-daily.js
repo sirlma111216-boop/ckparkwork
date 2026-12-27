@@ -247,8 +247,9 @@
     }
     const prior=[...h.found,...(sources.ledger||[]).flatMap(b=>dated(b,'D3'))]
       .filter(r=>r.date<day&&text(r.s,'E4')==='수입').sort((a,b)=>b.date.localeCompare(a.date))[0]
-    const subtotal=range(6,15).find(i=>/예금계|^총계/.test(text(s,'A'+i))&&s['E'+i]?.f)||15
+    const subtotal=range(6,89).find(i=>/예금계|^총계/.test(text(s,'A'+i))&&s['E'+i]?.f)||15
     const accounts=range(5,subtotal-1).filter(i=>text(s,'A'+i))
+    if(/예금계|^총계/.test(text(s,'A'+subtotal)))out.fundLayout={at:subtotal}
     const accountTag=i=>text(s,'A'+i).split('(')[0]
     const accountNames=new Set(accounts.flatMap(i=>[text(s,'A'+i),accountTag(i)]))
     const accountField=i=>field('A'+i,'text',undefined,undefined,!accountNames.has(text(s,'A'+i)))
@@ -284,7 +285,7 @@
     else out.issues.push('전일 시트를 찾지 못했습니다. 전일 금일잔액을 확인 후 입력하세요.')
     const opening=new Map()
     const funds=accounts.map(i=>{
-      const p=prior&&range(5,14).find(j=>text(prior.s,'A'+j)===text(s,'A'+i))
+      const p=prior&&range(5,88).find(j=>text(prior.s,'A'+j)===text(s,'A'+i))
       if(p && numeric(prior.s['D'+p]?.v)){
         const before=number(prior.s['D'+p].v)+number(prior.s['E'+p]?.v)-number(prior.s['F'+p]?.v)
         opening.set(i,before)
@@ -520,7 +521,7 @@
   const monthName=n=>/^\d{4}[.-]\d\d?$/.test(n)
   function monthLayout(s){
     if(!s||s['!protect']||text(s,'K6')!=='수입'||text(s,'O6')!=='지출'||!/잔액/.test(text(s,'G6')))return
-    const end=rowOf(s,'A',/예금계|^총계/,8,18),blocks=totals(s,'S').filter(t=>t.first>=14)
+    const end=rowOf(s,'A',/예금계|^총계/,8,89),blocks=totals(s,'S').filter(t=>t.first>=14)
     if(!end||blocks.length!==2||blocks[1].first<=blocks[0].total)return
     const accounts=range(7,end-1).filter(i=>text(s,'A'+i))
     const tags=new Map()
@@ -670,7 +671,7 @@
 
   function monthlyLedger(h) {
     const {s,field,fields,ym,day,prev,num,val,out}=h
-    const openingEnd=rowOf(s,'A',/예금계|^총계/,8,18)
+    const openingEnd=rowOf(s,'A',/예금계|^총계/,8,89)
     const blocks=totals(s,'S').filter(t=>t.first>=14)
     if(!openingEnd||blocks.length<2||blocks[1].first<=blocks[0].total) {
       out.issues.push('월별 경리일보의 계정·수입·지출 합계 위치가 다릅니다. 다른 시트를 선택하세요.')
@@ -680,6 +681,9 @@
     fields('작성 기간',['항목','문구'],[['대상월',field('A5','text',newTitle!==title?newTitle:undefined,'대상월 실제 말일',false)]])
     if(newTitle!==String(val('A5')??'').trim())out.issues.push('기간 표기와 대상월을 확인하세요. 실제 말일로 제안합니다.')
     const accounts=range(7,openingEnd-1).filter(i=>text(s,'A'+i))
+    const slot=range(8,openingEnd-1).find(i=>s['!rows']?.[i-1]?.hidden&&
+      [...'ABCDEFGHIJKLMNOPQRSTUV'].every(c=>s[c+i]?.v==null&&!s[c+i]?.f))
+    out.fundLayout={at:openingEnd,slot,income:blocks[0],expense:blocks[1]}
     const bankKey=bankName
     const accountNames=new Set(accounts.map(i=>bankKey(text(s,'A'+i))))
     const ambiguous=accountNames.size!==accounts.length||accountNames.has('')
