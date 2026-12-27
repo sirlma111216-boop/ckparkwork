@@ -115,9 +115,21 @@ async function match({files,ym}){
 self.onmessage=async e=>{
   try {
     if(e.data.action==='period'){
-      importScripts('flow-audit.js')
+      importScripts('flow-audit.js','flow-sites.js','flow-statement.js','flow-source.js','flow-office.js')
       const {wb}=await read(e.data.file,false)
-      return self.postMessage({data:FlowAudit.inspect(wb,e.data.kind,e.data.g)})
+      const {kind,g}=e.data
+      if(g===2&&['cash','receipt','bank'].includes(kind))return self.postMessage({data:FlowOffice.evidence(wb,kind)})
+      const records=FlowAudit.inspect(wb,kind,g)
+      if(g===2&&kind==='ledger'&&records.length&&e.data.prior&&records[0].issues.includes('계좌별 기초 잔액 합계 불일치')){
+        // Keep individual account identities inside the worker. Only compare
+        // two adjacent books from the same linked folder and the same site.
+        const first=records[0],date=new Date(first.date)
+        date.setUTCDate(0)
+        const prev=FlowAudit.inspect((await read(e.data.prior,false)).wb,'ledger',2).at(-1)
+        if(prev?.date.startsWith(date.toISOString().slice(0,7)))FlowStatement.carry(prev,first)
+      }
+      if(g===2&&['ledger','report'].includes(kind))FlowOffice.attach(wb,kind,records)
+      return self.postMessage({data:records})
     }
     if(e.data.action==='closing'){
       importScripts('forms-closing.js')

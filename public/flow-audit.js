@@ -77,19 +77,67 @@
     if([rec.opening,rec.closing,netIncome,netExpense].every(valid)&&!eq(rec.closing,rec.opening+netIncome-netExpense))
       flag(rec,'기초 잔액과 수입·지출을 반영한 마감 잔액 불일치')
   }
-  function daily(s,name,report,old){
-    const d=dayOf(s[report?'E5':'D3']?.v,old)
+  const titleOK=s=>/일일.*보고|총무과일보/.test(text(s,'B2'))
+  function officeShape(s){
+    const label=k=>Object.keys(s).find(a=>/^B\d+$/.test(a)&&text(s,a)===k)
+    const from=+label('수입')?.slice(1),to=+label('지출')?.slice(1)
+    if(!from||to<=from||!to)return
+    const merge=s['!merges']?.find(m=>m.s.c===1&&m.e.c===1&&m.s.r===to-1)
+    const last=merge?.e.r+1
+    if(!(last>to)||text(s,'B'+(last+2))!=='기타'||formula(s,'D'+(to-1))!=='SUM(D'+from+':D'+(to-2)+')')return
+    return {key:[from,to,last].join('/'),from,to,last}
+  }
+  function daily(s,name,report,old,stamps,shapes){
+    let d=dayOf(s[report?'E5':'D3']?.v,old)
     if(!d)return
     const n=name.replace(/\s+/g,'').match(/^(?:(\d{4})[년.-])?(\d\d?)[월.-](\d\d?)일?$/)
-    if(n&&((n[1]&&n[1]!==d.slice(0,4))||pad(n[2])+'-'+pad(n[3])!==d.slice(5)))return
+    const stamp=d
+    if(n&&((n[1]&&n[1]!==d.slice(0,4))||pad(n[2])+'-'+pad(n[3])!==d.slice(5))){
+      // A copied date is only a candidate when the original date already has
+      // its own tab. Never write into the conflicting sheet or move it silently.
+      const named=dayOf((n[1]||d.slice(0,4))+'-'+pad(n[2])+'-'+pad(n[3]))
+      if(!report||!named||named.slice(0,7)!==d.slice(0,7)||!stamps.has(d))return
+      d=named
+    }
     const rec=create(d)
+    if(d!==stamp)flag(rec,'시트 일자와 E5 작성일('+stamp+')이 다름 · 시트 기준 임시 대조')
     if(report){
-      if(!/일일.*보고|총무과일보/.test(text(s,'B2')))return
+      const shape=officeShape(s),peer=shape&&shapes.get(shape.key)>=2
+      if(!titleOK(s)){
+        if(!peer||!n||d!==stamp||formula(s,'D'+shape.last)!=='SUM(D'+shape.to+':D'+(shape.last-1)+')')return
+        ;(rec.advice??=[]).push('제목 누락 · 날짜와 같은 파일 내 수입·지출 서식으로 보고서 확인')
+      }
       const list=ranges(s,'D').filter(x=>/^(총계|합계|계)$/.test(text(s,'C'+x.end)))
-      if(list.length!==2||list[0].end>=list[1].first||text(s,'B'+list[0].first)!=='수입'||
-         ![list[1].first,list[1].first-1,list[1].first+1].some(r=>text(s,'B'+r)==='지출'))return
-      rec.income=detail(rec,s,list[0],'수입',list[0].first,true)
-      rec.expense=detail(rec,s,list[1],'지출',list[1].first,true)
+      const headings=Object.keys(s).filter(a=>/^B\d+$/.test(a))
+      const start=kind=>headings.filter(a=>text(s,a)===kind).map(a=>+a.slice(1))
+      const inc=start('수입'),out=start('지출')
+      if(inc.length!==1||out.length>1)return
+      const marked=Object.keys(s).filter(a=>/^C\d+$/.test(a)&&/^(총계|합계|계)$/.test(text(s,a))).map(a=>+a.slice(1)).filter(r=>r>inc[0]).sort((a,b)=>a-b)
+      const a=marked[0],first=out[0]||a+1,b=marked[1]||(peer&&first===shape.to?shape.last:null)
+      if(!a||first<=a||first>a+2||b&&b<=first)return
+      const section=(from,to,label)=>{
+        const block=list.find(x=>x.end===to)
+        if(block&&block.first===from)return detail(rec,s,block,label,from,true)
+        if(!to||to-from>150){flag(rec,label+' 합계 범위 확인 필요');return null}
+        let sum=0,moved=0
+        for(let i=from;i<to;i++){
+          const value=amount(s,'D'+i)
+          if(!valid(value)){flag(rec,label+' 금액 확인 필요');return null}
+          sum+=value
+          if(transfer(text(s,'C'+i)))moved+=value
+        }
+        const total=amount(s,'D'+to,null)
+        if(total!==null&&!eq(sum,total))flag(rec,label+' 명세 합과 기존 총계가 다름')
+        else if(total===null&&!blank(s['D'+to]))flag(rec,label+' 총계 수식 오류')
+        else (rec.advice??=[]).push(label+' 총계 수식이 없어 명세를 직접 합산')
+        return sum-moved
+      }
+      rec.income=section(inc[0],a,'수입')
+      if(!out.length){
+        if(!list.find(x=>x.end===b&&x.first===first)||text(s,'B'+first))return
+        ;(rec.advice??=[]).push('지출 제목이 비어 있어 연속된 두 번째 총계 수식으로 지출 범위 확인')
+      }
+      rec.expense=section(first,b,'지출')
       return rec
     }
     if(text(s,'E4')!=='수입'||text(s,'F4')!=='지출')return
@@ -110,7 +158,13 @@
       const rest=list.filter(b=>b.end>block.end&&b.end<limit)
       if(!rest.length)return 0
       if(rest.length!==1){flag(rec,'계좌 대체 구역 확인 필요');return null}
-      return detail(rec,s,rest[0],'계좌 대체',block.end+1)
+      const move=rest[0]
+      const n=detail(rec,s,move,'계좌 대체',block.end+1)
+      if(move.first<=block.end&&rec.issues.includes('계좌 대체 합계 불일치')){
+        const i=rec.issues.indexOf('계좌 대체 합계 불일치')
+        rec.issues[i]='G'+move.end+' 수식이 앞 소계 G'+block.end+'까지 포함 · 대체 명세를 따로 합산'
+      }
+      return n
     }
     const leftMove=movement(inc,exp.first),rightMove=movement(exp,10000)
     if(!eq(leftMove,rightMove))flag(rec,'계좌 대체 입금·출금 불일치')
@@ -120,6 +174,7 @@
       if(/예금계/.test(text(s,'A'+(r-1)))&&r>7){
         const accounts=Array.from({length:r-6},(_,i)=>amount(s,'D'+(5+i)))
         if(accounts.every(valid))check(rec,s,'D'+r,accounts.reduce((n,v)=>n+v,0),'계좌별 기초 잔액 합계')
+        self.FlowStatement?.ledger(s,rec,r)
       }
       break
     }
@@ -235,7 +290,7 @@
         const day=dayOf(s[(income?'A':'B')+r]?.v,old)
         const n=income?incomeDay(s,b,r,rec):amount(s,'E'+r)
         if(valid(n))total+=n
-        if(income&&day&&day.startsWith(date+'-')){
+        if(income&&n!==0&&day&&day.startsWith(date+'-')){
           if(dates.has(day))flag(rec,'수입 날짜 중복')
           dates.add(day)
         }
@@ -248,6 +303,15 @@
   const byDate=(a,b)=>a.date.localeCompare(b.date)
   function inspect(wb,k,g){
     const old=!!wb?.Workbook?.WBProps?.date1904,months=new Map(),entries=new Map()
+    const stamps=new Set(),shapes=new Map()
+    if(k==='report')for(const [i,name] of (wb?.SheetNames||[]).entries()){
+      const tab=wb.Sheets[name]
+      if(!tab||wb.Workbook?.Sheets?.[i]?.Hidden)continue
+      const shape=officeShape(tab)
+      if(shape&&titleOK(tab)&&formula(tab,'D'+shape.last)==='SUM(D'+shape.to+':D'+(shape.last-1)+')')shapes.set(shape.key,(shapes.get(shape.key)||0)+1)
+      const d=dayOf(tab.E5?.v,old)
+      if(d&&!wb.Workbook?.Sheets?.[i]?.Hidden&&name===d.slice(5).replace('-','.'))stamps.add(d)
+    }
     for(const [i,name] of (wb?.SheetNames||[]).entries()){
       const s=wb.Sheets[name]
       if(!s||wb.Workbook?.Sheets?.[i]?.Hidden||/테스트|예시|샘플|견본|연습|test|sample/i.test(name))continue
@@ -259,7 +323,7 @@
         }
         continue
       }
-      const rec=g===2&&(k==='ledger'||k==='report')?daily(s,name,k==='report',old):
+      const rec=g===2&&(k==='ledger'||k==='report')?daily(s,name,k==='report',old,stamps,shapes):
         k==='ledger'&&(g===1||g===3)?annual(s,name,old):null
       if(!rec)continue
       if(entries.has(rec.date)){
@@ -279,8 +343,10 @@
         for(const d of entries.keys())if(d.startsWith(outlier))entries.delete(d)
     }
     const records=[...entries.values()].sort(byDate)
+    if(k==='ledger'&&[1,3].includes(g))self.FlowSites?.reconcile(wb,g,records)
     for(let i=1;i<records.length;i++){
       const prev=records[i-1],cur=records[i]
+      if(g===2&&k==='ledger')self.FlowStatement?.carry(prev,cur)
       if(valid(prev.closing)&&valid(cur.opening)&&!eq(prev.closing,cur.opening))flag(cur,'직전 장부 마감 잔액과 이월 잔액 불일치')
     }
     return records

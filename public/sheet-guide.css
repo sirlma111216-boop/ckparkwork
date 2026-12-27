@@ -1,0 +1,11 @@
+#writer #sh-help{padding:3px 9px;border:1px solid #b2d7cf;border-radius:6px;background:#eef8f5;color:#056253;white-space:nowrap;text-decoration:none}
+#sh-coach:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;max-height:25dvh;overflow:auto;padding:9px 14px;border:solid #badcd4;border-width:1px 0;background:#edf8f5;color:#1c403e;line-height:1.55;flex:none}
+#sh-coach>div:first-child{flex:1;min-width:min(100%,310px)}
+#sh-coach b{color:#006558;margin-right:4px}
+#sh-coach span{display:block;font-size:14px;overflow-wrap:anywhere}
+.coach-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#writer .coach-actions button,#writer button.fs-lock{padding:6px 10px;background:white;border:1px solid #a7cec6;color:#075c50;font-size:13px;border-radius:7px;line-height:1.35}
+#writer .coach-actions button:hover{background:#d2efe9}
+#writer #coach-close{background:transparent;border-color:transparent;color:#395653}
+#writer button.fs-lock{width:100%;text-align:left}
+@media(max-width:760px){#sh-coach:not([hidden]){padding:7px 9px;gap:5px}#sh-coach span{font-size:13px}#writer .coach-actions button{min-height:33px}#writer #sh-info #sh-help{display:inline-flex}}

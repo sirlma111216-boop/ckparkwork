@@ -42,6 +42,7 @@
   function build(months,books,off,until){
     const index=new Map(),medical=new Set()
     const end=date(until)?until:'9999-12-31'
+    const office=self.FlowOffice?.compare(books,end,off)||new Map()
     const holiday=typeof off==='function'?off:d=>[0,6].includes(new Date(d).getUTCDay())
     for(const b of books){
       const {g,k}=b
@@ -58,7 +59,7 @@
       const data=k=>index.get([g,k,ym].join(':'))||[]
       const issues=messages(),advice=messages(),warn=issues.note
       const out={ym,g,count:0,income:null,expense:null,opening:null,closing:null}
-      const readIssues=(r,label,d)=>{for(const msg of r.issues||[])warn(label+' · '+msg,d)}
+      const readIssues=(r,label,d)=>{for(const msg of r.issues||[])warn(label+' · '+msg,d);for(const msg of r.advice||[])advice.note(label+' · '+msg,d)}
       function one(k,label){
         const a=data(k)
         if(a.length!==1){warn(label+(a.length?' 중복 · 집계 보류':' 없음'));return null}
@@ -81,7 +82,8 @@
         for(const k of keys){
           if(!valid(a[k])||!valid(b[k])){warn(label+' '+labels[k]+' 확인 필요',d);continue}
           if(!differs(a[k],b[k]))continue
-          if(k==='income'&&label==='일일보고서'&&medical.has(d)&&valid(a.bankCare)&&!differs(a.income-a.bankCare,b.income))
+          if(label==='일일보고서'&&office.get(d)?.[k])advice.note(office.get(d)[k],d)
+          else if(k==='income'&&label==='일일보고서'&&medical.has(d)&&valid(a.bankCare)&&!differs(a.income-a.bankCare,b.income))
             advice.note('일일보고서 수입 차이 · 병원비만 반영하도록 설정됨',d)
           else warn(label+' '+labels[k]+' 불일치',d)
         }
@@ -103,6 +105,7 @@
             }else values[k]=filtered.size?total([...filtered.values()],k):0
           }
         }
+        if(rec.bookTotals&&end>=new Date(Date.UTC(+rec.date.slice(0,4),+rec.date.slice(5),0)).toISOString().slice(0,10))Object.assign(values,rec.bookTotals)
         return {filtered,values,future}
       }
       const allDays=daysFor(ym,end)
@@ -126,7 +129,10 @@
         if(!ledger.size)warn('경리일보 없음')
         else for(const d of allDays)if(!holiday(d)&&!ledger.has(d))warn('영업일 경리일보 누락',d)
         if(!report.size)warn('일일보고서 없음')
-        for(const d of report.keys())if(!ledger.has(d))warn('일일보고서만 있고 경리일보 없음',d)
+        for(const [d,r] of report)if(!ledger.has(d)){
+          if(holiday(d)&&r?.income===0&&r?.expense===0&&!r.issues?.length)advice.note('휴일 거래 없음 · 보고서 0원 확인',d)
+          else warn('일일보고서만 있고 경리일보 없음',d)
+        }
         if(dates.length){
           out.opening=records[0]?.opening
           out.closing=records.at(-1)?.closing

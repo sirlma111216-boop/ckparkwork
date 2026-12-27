@@ -67,7 +67,8 @@ class SheetView {
       g.recovery?'<b>외부 변경이 있어 임시 사본으로 열었습니다.</b>':'<span>셀을 눌러 입력 · Enter 아래로 · Tab 오른쪽으로</span>'}
       ${p.entryTab?`<button id="sh-entry">입력표로 이동 · ${esc(p.entryTab)}</button>`:''}
       ${p.limited?'<span>일부 서식은 기본 모양으로 표시됩니다.</span>':''}
-      <span id="sh-hint" role="status"></span></div>
+      <button type="button" id="sh-help">이 칸 설명</button><span id="sh-hint" role="status"></span></div>
+      <div id="sh-coach" role="region" aria-label="선택한 셀 입력 안내" aria-live="polite" hidden></div>
       <div id="sh-rows" aria-label="시트별 입력 항목"></div><dialog id="sh-picker" aria-label="입력 항목 선택"></dialog>
       <div id="sh-window" tabindex="0" role="grid" aria-label="${esc(active)}" aria-rowcount="${p.rowCount}" aria-colcount="${p.colCount}"><div id="sh-canvas">
         <div id="sh-cells"></div><div id="sh-head"></div><div id="sh-left"></div><div class="sh-corner"></div>
@@ -97,6 +98,9 @@ class SheetView {
       this.draw()
     }
     if($('sh-hidden'))$('sh-hidden').onclick=()=>this.toggle()
+    $('sh-help').onclick=()=>SheetGuide.show(this,this.addr)
+    $('sh-value').onclick=()=>SheetGuide.show(this,this.addr)
+    $('sh-value').title='선택한 칸의 수식과 값 보기 · 눌러서 입력 방법 확인'
     $('sh-address').onfocus=e=>e.target.select()
     $('sh-address').onkeydown=e=>{
       if(e.key==='Enter'){
@@ -363,6 +367,7 @@ class SheetView {
   }
   choose(addr,focus=true){
     if(this.addr!==addr){
+      if(!$('sh-coach').hidden)$('sh-coach').hidden=true
       this.body.querySelector('.sh-focus')?.classList.remove('sh-focus')
       this.body.querySelector(`[data-addr="${addr}"]`)?.classList.add('sh-focus')
     }
@@ -397,11 +402,13 @@ class SheetView {
     this.win.scrollTo(move(this.x,c,this.win.scrollLeft,this.win.clientWidth,46),move(this.y,r,this.win.scrollTop,this.win.clientHeight,25))
     this.choose(addr)
     this.draw()
+    if(this.field(addr).locked)SheetGuide.show(this,addr)
   }
   begin(replace){
     const a=this.addr,q=this.coord(a),f=this.field(a)
     if(!q||this.need(q.r,q.c)||this.g.working)return
     if(f.locked){
+      SheetGuide.show(this,a)
       this.info(this.p.cells[a]?.stale?'Excel에서 다시 계산할 수식 · 최근 저장값 표시':this.p.cells[a]?.f?'수식 셀 · 입력 보호':'읽기 전용 셀')
       return
     }
@@ -419,7 +426,7 @@ class SheetView {
   }
   parse(addr,value){
     const c=this.field(addr)
-    if(c.locked)throw Error(addr+'은 보호된 셀입니다.')
+    if(c.locked){SheetGuide.show(this,addr);throw Error(addr+' 입력 안내를 확인하세요.')}
     if(value.length>32767)throw Error(addr+' 입력 길이를 줄여 주세요.')
     const v=this.p.cells[addr]
     if(c.type!=='time'&&!this.entries.has(this.g.key(c))&&(!v||v.t==='z'||!v.t)&&!v?.date&&/^-?(?:[1-9]\d{0,14}|0)(?:\.\d+)?$/.test(value.replaceAll(',','')))c.type='number'
@@ -464,6 +471,7 @@ class SheetView {
   key(e){
     if(e.isComposing||e.keyCode===229)return
     const key=e.key,editing=!this.edit.hidden
+    if(key==='F1'){e.preventDefault();SheetGuide.show(this,this.addr);return}
     if((e.ctrlKey||e.metaKey)&&key.toLowerCase()==='f'){e.preventDefault();$('sh-find').focus();return}
     if(editing&&key==='Escape'){
       e.preventDefault();e.stopPropagation()

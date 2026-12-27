@@ -39,7 +39,13 @@ const PeriodDesk=(()=>{
   function status(msg){$('period-status').textContent=msg}
   async function read(s,r,months){
     const src=await ExcelLinks.read(r.id)
-    const records=(await s.client.run({action:'period',file:src.file,kind:src.k,g:src.g}))
+    let prior
+    if(src.g===2&&src.k==='ledger'&&src.rootName&&src.flowMonths?.length===1){
+      const prev=month(src.flowMonths[0],-1).slice(0,7)
+      const same=[...ExcelLinks.rows.values()].filter(b=>b.rootName===src.rootName&&b.checked&&!b.missing&&!b.error&&b.handle&&b.g===2&&b.k==='ledger'&&b.flowMonths?.includes(prev))
+      if(same.length===1)prior=await same[0].handle.getFile().catch(()=>null)
+    }
+    const records=(await s.client.run({action:'period',file:src.file,kind:src.k,g:src.g,prior}))
       .filter(t=>months.includes(t.date.slice(0,7)))
     const medical=[]
     if(src.g===2&&src.k==='ledger')await Promise.all(records.map(async t=>{
@@ -54,8 +60,9 @@ const PeriodDesk=(()=>{
     const first=year?ym.slice(0,4)+'-01':ym
     const months=Array.from({length:year?12:1},(_,i)=>month(first,i).slice(0,7))
     const prev=month(first,-1).slice(0,7),scope=[prev,...months]
+    const evidence=r=>r.g===2&&['cash','receipt','bank'].includes(r.k)&&/현금수입|통장입금내역|병원비입금/.test(r.name.replace(/\s/g,''))
     const rows=[...ExcelLinks.rows.values()].filter(r=>r.handle&&!r.missing&&
-      (r.k==='ledger'||r.g===2&&['report','monthly'].includes(r.k))&&scope.some(m=>NextBooks.belongs(r,m)))
+      (evidence(r)||(r.k==='ledger'||r.g===2&&['report','monthly'].includes(r.k))&&scope.some(m=>NextBooks.belongs(r,m))))
     Object.assign(s,{months,end:months.at(-1),books:[],failed:[],client:ExcelLinks.workerPool()})
     s.key='flow:period:'+(year?ym.slice(0,4):ym)
     $('period-result').replaceChildren()
@@ -68,7 +75,7 @@ const PeriodDesk=(()=>{
         status(`장부 확인 중 · ${i+1} / ${rows.length}`)
         try{
           const b=await read(s,r,scope)
-          if(!b.records.length)s.failed.push(r.name)
+          if(!b.records.length){if(!evidence(r))s.failed.push(r.name)}
           else s.books.push(b)
         }catch{s.failed.push(r.name)}
       }
@@ -107,7 +114,7 @@ const PeriodDesk=(()=>{
         <div>수입 <b>${money(sum('income'))}</b></div><div>지출 <b>${money(sum('expense'))}</b></div><div>마감 잔액 <b>${money(rows.at(-1).closing)}</b></div></article>`
     }).join('')
     const rows=lines.map(r=>{
-      const files=books.filter(b=>b.g===r.g&&b.records.some(item=>item.date.startsWith(r.ym)))
+      const files=books.filter(b=>['ledger','monthly','report'].includes(b.k)&&b.g===r.g&&b.records.some(item=>item.date.startsWith(r.ym)))
       const fix=files.map(b=>{
         const file=ExcelLinks.rows.get(b.id)
         return `<button data-source="${esc(b.id)}" data-month="${r.ym}">${esc(file?.name||'연결 장부')} ›</button>`
@@ -116,7 +123,8 @@ const PeriodDesk=(()=>{
       return `<details class="period-line" ${!year&&r.issues.length?'open':''}>
         <summary><b>${+r.ym.slice(5)}월 · ${esc(groups[r.g])}</b><span>${money(r.income)}</span><span>${money(r.expense)}</span><span>${money(r.closing)}</span><em class="${r.issues.length?'warn':''}">${label}</em></summary>
         <div>기초 잔액 ${money(r.opening)} · 마감 잔액 ${money(r.closing)}
-        ${r.issues.length?`<ul class="warn">${details(r.issues)}</ul>`:''}${r.advice.length?`<ul>${details(r.advice)}</ul>`:''}
+        ${FlowReview.detail(s,r)}
+        ${r.issues.length?`<ul class="warn">${details(r.issues)}</ul>`:''}${r.advice.length?`<details class="review-notes"><summary>자동 대조 근거 ${r.advice.length}개</summary><ul>${details(r.advice)}</ul></details>`:''}
         <div class="period-links">${fix}</div></div></details>`
     }).join('')
     const available=open?[]:plan.filter(x=>!x.reason)
@@ -130,6 +138,15 @@ const PeriodDesk=(()=>{
       <section><h3>${next} 장부 준비</h3><p>${open?`마지막 영업일 ${before(add(month(end,1),-1))}부터 이월할 수 있습니다. `:''}첫 영업일 ${day} · 직전 잔액만 이월합니다. 작성 내역은 비우고 기존 파일은 유지합니다. 새 파일에는 도형·주석·외부 연결이 포함되지 않습니다.</p>
       ${plan.map(x=>`<div class="period-next"><strong>${esc(x.name)}</strong><small>${esc(x.reason||'기준 · '+x.src.path)}</small></div>`).join('')}
       ${available.length?`<button class="primary" id="period-create">새 장부 ${available.length}개 만들기</button>`:''}</section>`
+    for(const el of root().querySelectorAll('[data-restore]'))el.onclick=async()=>{
+      s.writing=true;busy(true)
+      status('경리일보와 월간 빈칸을 확인하고 있습니다.')
+      let msg
+      try{msg=await FlowReview.recover(s,el.dataset.restore)}catch(e){msg='복원 확인 필요 · '+e.message}
+      finally{s.writing=false}
+      root().scrollTop=0
+      await scan(msg)
+    }
     for(const el of root().querySelectorAll('[data-source]'))el.onclick=()=>{
       const {source,month:m}=el.dataset
       const rec=books.find(b=>b.id===source).records.filter(r=>r.date.startsWith(m)).at(-1)

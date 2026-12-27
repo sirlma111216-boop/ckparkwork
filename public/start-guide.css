@@ -1,0 +1,27 @@
+#start-guide{margin-top:12px;padding:0;background:#f1f7f7;border:1px solid #cfe3e0;border-radius:12px;color:#1c3c49;overflow-wrap:anywhere}
+#start-guide summary{display:flex;align-items:center;gap:10px;padding:10px 14px;min-height:44px;font-size:14px;color:#12665e;list-style:none}
+#start-guide summary::-webkit-details-marker{display:none}
+#start-guide summary span{font-size:13px;font-weight:400;color:#456570}
+#start-guide summary::after{content:'펼치기 ⌄';margin-left:auto;flex-shrink:0;font-size:13px}
+#start-guide[open] summary::after{content:'접기 ⌃'}
+#sg-steps ol{margin:0 6px 6px;padding:2px 12px;background:#fff;border-radius:8px;list-style:none;counter-reset:sg-step}
+#sg-steps li{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:start;gap:10px;padding:12px 0;counter-increment:sg-step;font-size:15px}
+#sg-steps li+li{border-top:1px solid #e2ebef}
+#sg-steps li::before{content:counter(sg-step);border-radius:50%;background:#e4f2ef;color:#106b61;text-align:center;font-size:13px;font-weight:bold;line-height:24px}
+#sg-steps p{margin:2px 0 0;font-size:14px;line-height:1.55;word-break:keep-all;color:#475d71}
+#sg-steps .sg-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-self:center}
+#sg-steps button{font-size:14px;min-height:40px}
+#sg-steps button:not(.primary){border:1px solid #cddfdc;color:#0e675e}
+#sg-steps select{min-width:0;width:100%;font-size:14px}
+#sg-status{display:block;font-weight:600;color:#315568}
+#sg-status:not(:empty){margin-top:5px}
+@media(max-width:1150px){
+  #sg-steps li{grid-template-columns:24px minmax(0,1fr);gap:6px 9px}
+  #sg-steps .sg-actions{grid-column:2;justify-content:flex-start}
+  #sg-steps button{min-height:44px}
+}
+@media(max-width:500px){
+  #start-guide summary span{display:none}
+  #sg-steps ol{padding:0 9px}
+  #sg-steps select{font-size:16px}
+}

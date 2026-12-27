@@ -35,6 +35,13 @@ function projection(kind,previous){
 self.onmessage=async({data:job})=>{
   try{
     const {file,day,kind,previous}=job
+    if(kind==='repair'||kind==='verify'){
+      importScripts('flow-audit.js','flow-statement.js','flow-repair.js')
+      const wb=await readBook(file)
+      const result=kind==='repair'?FlowRepair.plan(await readBook(job.ledger),wb,job.ym,job.until):FlowRepair.verify(wb,job.plan)
+      postMessage({result})
+      return
+    }
     const wb=await readBook(file)
     if(kind==='ledger'){
       editedRows=job.full?null:new Set(job.edited.map(a=>a.replace(/^[A-Z]+/,'')))

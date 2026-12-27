@@ -33,8 +33,65 @@
     ['F',/자보|자동차보험/,/^(?:자보|자동차보험)(?:수입|진료비)?$/],
     ['G',/산재/,/^산재(?:진료비?|외래|수입|후유진료)?$/]
   ]
-  function plan({wb,day,source,previous}){
-    const old=previous?.records||{},records={...old},issues=[],notes=[],edits=[]
+  // Reconstruct a missing day from the saved ledger. A verified daily sum
+  // allows recognized groups to be recovered while other lines stay pending.
+  function recoverOther(s,base,source,income,issues){
+    const rows=(source.receipts||[]).filter(r=>['other','unknown'].includes(r.type)&&r.amount!=null)
+    const total=source.income.other
+    if(!rows.length&&total===null)return
+    if(!amount(total)||rows.some(r=>!amount(r.amount))||rows.reduce((n,r)=>n+r.amount,0)!==total){
+      issues.push('기타 수입의 명세 합계가 일치하지 않아 해당 항목을 복구하지 않았습니다.')
+      return
+    }
+    const h=a=>clean(s[a]?.v),groups=new Map(),pending=[]
+    for(const row of rows){
+      const category=clean(row.category),memo=clean(row.memo)
+      let col='',caption='',offset=0
+      if(row.type==='other'){
+        if(category==='보건소'&&memo==='백신접종비'){
+          col='I';caption=memo;offset=1
+        }else if(['국민건강','건강보험'].includes(category)&&memo==='의사소견서'){
+          col='I';caption=memo
+        }else if(['결산이자','예금이자'].includes(category)&&!memo){
+          col='P';caption=category
+        }else if(category==='보호건생비'&&memo==='의료급여건생비'&&/의료급여|건생비/.test(h('C5'))){
+          col='C'
+        }else if(category==='DB손해보험'&&row.id==='G98'&&clean(row.account)==='하나2'&&!memo&&!clean(row.note)&&/^(자보|자동차보험)$/.test(h('F5'))){
+          // This exact payer and account on the same form were booked as
+          // automobile insurance. Do not classify arbitrary insurers this way.
+          col='F'
+        }else col=otherColumns.find(([c,header,pattern])=>header.test(h(c+'5'))&&pattern.test(category))?.[0]
+      }
+      if(!col){pending.push(/^G\d+$/.test(row.id)?row.id:'행 미상');continue}
+      const key=col+caption,group=groups.get(key)||{col,caption,offset,sum:0}
+      group.sum+=row.amount
+      groups.set(key,group)
+    }
+    if(pending.length)issues.push('기타 수입 '+pending.join(', ')+'의 계정 구분을 확인하세요. 해당 금액은 복구에서 제외했습니다.')
+    const used=new Set()
+    for(const {col,caption,offset,sum} of groups.values()){
+      if(!caption){
+        income('other-'+col,'기타 수입 '+col,col+base,sum)
+        continue
+      }
+      const title=col==='I'?'H':'O'
+      const known=col==='I'?h('H5')==='본인부담금'&&h('H6')==='의료기타':h('O5')==='일반'
+      const slots=[base+offset,base+1-offset],labeled=slots.filter(i=>h(title+i)===caption)
+      // Never move or duplicate an existing caption. An amount without a
+      // caption could already represent this same group.
+      const slot=labeled.length?labeled[0]:slots.find(i=>!used.has(col+i)&&empty(s[title+i]?.v)&&empty(s[col+i]?.v))
+      if(!known||h(title+'7')!=='내역'||h(col+'7')!=='금액'||!slot||labeled.length>1||
+        slots.some(i=>!h(title+i)&&!empty(s[col+i]?.v))){
+        issues.push(caption+' 내역과 금액을 넣을 빈 칸을 확인하세요.')
+        continue
+      }
+      used.add(col+slot)
+      income('other-'+col+slot,caption,col+slot,sum,caption,title)
+    }
+  }
+  function plan({wb,day,source,previous,recovery}){
+    // Recovery is insert-only, even if an earlier sync record was supplied.
+    const old=recovery===true?{}:previous?.records||{},records={...old},issues=[],notes=[],edits=[]
     let matched=0,sheet=''
     const stop=msg=>({valid:false,sheet,edits:[],records:{...old},issues:[msg],notes:[],matched:0})
     if(!source||!wb?.SheetNames?.length||!/^\d{4}-\d\d-\d\d$/.test(day)||!Number.isFinite(Date.parse(day))||
@@ -80,11 +137,11 @@
       Object.entries(r.values).every(([a,v])=>allowed.includes(a)&&!locked(wb.Sheets[name],a)&&same(wb.Sheets[name][a]?.v,v))
     const held=new Set(source.holdTypes||[])
     if(held.size)notes.push('미확인 수입은 이전 입력을 유지합니다.')
-    function income(key,label,addr,n,caption){
+    function income(key,label,addr,n,caption,titleCol='J'){
       const k=inc+key,r=old[k]
       if(n===null&&!r)return
       if(n!==null&&!amount(n)){issues.push(label+' 금액을 확인하세요.');return}
-      const title=caption?'J'+addr.slice(1):'',fields=caption?[addr,title]:[addr]
+      const title=caption?titleCol+addr.slice(1):'',fields=caption?[addr,title]:[addr]
       if(r&&(!unchanged(r,incomeSheet,fields)||!Object.hasOwn(r.values,addr))){
         issues.push(label+'의 이전 자동 입력이 변경되었습니다. 수기 내역을 유지합니다.');return
       }
@@ -110,7 +167,9 @@
       if(held.has(key)||!Object.hasOwn(source.income||{},key))continue
       income(key,label,a,source.income[key],caption)
     }
-    if(!held.has('other')&&Object.hasOwn(source.income||{},'other')){
+    const canUseOther=!held.has('other')&&Object.hasOwn(source.income||{},'other')
+    if(canUseOther&&recovery===true)recoverOther(s,base,source,income,issues)
+    else if(canUseOther){
       const sums=new Map()
       let unresolved=0,total=0
       const other=source.income.other

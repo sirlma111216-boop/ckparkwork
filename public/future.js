@@ -5,6 +5,7 @@ function estimate(y){
  calculated.add(y)
  const calendar=new Intl.DateTimeFormat('en-u-ca-dangi',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric'})
  const list=[]
+ if(y===2026)holidays['2026-06-03']='전국동시지방선거'
  function register(d,name,sub=1){list.push({d,name,sub})}
  Object.entries({'01-01':'신정','03-01':'삼일절','05-01':'노동절','05-05':'어린이날','06-06':'현충일','07-17':'제헌절','08-15':'광복절','10-03':'개천절','10-09':'한글날','12-25':'성탄절'}).forEach(([k,v])=>register(y+'-'+k,v,['신정','현충일'].includes(v)?0:1))
  for(let d=y+'-01-15';d<=y+'-10-15';d=add(d,1)){

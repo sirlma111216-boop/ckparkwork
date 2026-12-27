@@ -127,7 +127,7 @@ const FormStudio=(()=>{
         </section>
         <p>파일과 입력값은 이 PC에서만 처리합니다.</p>
       </div>
-      <div class="fs-bottom"><span class="grow" id="fs-status" role="status">${esc(s.message||'')}</span>
+      <div class="fs-bottom"><span class="grow" id="fs-status" role="status">${esc(s.message||(!target?'먼저 위 1번에서 작성할 양식을 선택하거나 사본으로 열어 주세요.':''))}</span>
         <button id="fs-start" class="primary" ${target?'':'disabled'}>검산하고 작성하기　→</button></div>`
     $('fs-site').onchange=e=>{s.g=+e.target.value;s.target='';setup(true)}
     $('fs-day').onchange=e=>{if(e.target.value&&e.target.validity.valid){s.day=e.target.value;setup(s.day.slice(0,7)!==ym)}}

@@ -347,8 +347,8 @@ class FormGrid {
       const index=cells.push(v)-1
       if(v.apply)return `<button data-apply="${index}" class="xl-outline">반영</button>`
       if(v.undo)return this.fixedDate(v.undo)?'작성일 기준':`<button data-undo="${index}" class="xl-outline">되돌리기</button>`
-      if(this.fixedDate(v))return `<span class="fs-lock">${esc(v.value)}<small>작성일 기준</small></span>`
-      if(v.locked)return `<span class="fs-lock">${esc(this.display(v.value))}<small>${esc(v.addr)} · ${v.formula?'수식':'잠김'}</small></span>`
+      if(this.fixedDate(v))return `<button type="button" data-guide="${index}" class="fs-lock">${esc(v.value)}<small>작성일 기준 · 설명</small></button>`
+      if(v.locked)return `<button type="button" data-guide="${index}" class="fs-lock">${esc(this.display(v.value))}<small>${esc(v.addr)} · ${v.formula?'수식':'잠김'} 설명</small></button>`
       const proposed=v.suggest!==undefined&&String(v.value)!==String(v.suggest)
       const date=v.type==='date',num=v.type==='number'
       const cls=this.edits.has(this.key(v))?'fs-edited':proposed?'fs-proposed':''
@@ -367,6 +367,13 @@ class FormGrid {
         <button class="xl-outline" id="fs-next" ${this.page+1<pages?'':'disabled'}>다음</button></div>`
     $('fs-next').onclick=()=>{this.page++;this.drawRows(section)}
     $('fs-prev').onclick=()=>{this.page--;this.drawRows(section)}
+    root.querySelectorAll('[data-guide]').forEach(el=>el.onclick=()=>{
+      const c=cells[+el.dataset.guide]
+      if(this.view.p.sheet!==c.sheet)return this.view.tab(c.sheet)
+      this.view.mode(false)
+      this.view.go(c.addr)
+      SheetGuide.show(this.view,c.addr)
+    })
     root.querySelectorAll('[data-cell]').forEach(el=>{
       const c=cells[el.dataset.cell]
       if(this.auto)el.oninput=e=>{

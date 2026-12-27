@@ -92,6 +92,7 @@ function dailyView(d, filteredHTML) {
       <span>일일 루틴 ${daily.length - routines.length} / ${daily.length} 완료</span>
     </div>
     ${routines.length ? routines.map(routineLine).join('') : '<p>'+(daily.length ? '일일 루틴을 모두 마쳤습니다.' : '이날 예정된 일일 루틴이 없습니다.')+'</p>'}
+    ${typeof StartGuide==='undefined'?'':StartGuide.view()}
     ${ExcelDesk.reminders(d)}
     ${ManualSync.hint()}
     ${ExcelLinks.dayPanel()}

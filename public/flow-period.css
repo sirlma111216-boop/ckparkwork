@@ -49,3 +49,10 @@
 .period-panel header{padding:9px 0}
 .period-panel h2{font-size:19px}
 .period-panel button{font-size:13px}
+.review-days>div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:9px 0;border-top:1px solid #dae5ed;font-size:13px;font-variant-numeric:tabular-nums}
+.review-days>div strong{grid-column:1/-1}
+.review-tags{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.review-tags span{font-size:12px;font-weight:700;background:#e2ebf7;color:#36547b;padding:3px 8px;border-radius:5px}
+.period-panel details.review-notes,.period-panel details.review-days{border-radius:7px;padding:8px 10px;margin:9px 0}
+.review-notes summary{color:#146456}
+@media(max-width:960px){.review-days>div{grid-template-columns:1fr}}
