@@ -37,7 +37,7 @@ const SheetGuide=(()=>{
     if(!funds)return []
     const rows=role=>m.rowGroups?.find(h=>h.role===role)?.rows||[]
     const clean=s=>String(s??'').replace(/\s+/g,'')
-    const key=s=>hospital?clean(s).split('(')[0]:clean(s).replace(/은행|[()]/g,'')
+    const key=s=>hospital?clean(s).split('(')[0]:clean(s).replace(/새마을금고/g,'새마을').replace(/은행|[()]/g,'')
     const accounts=new Map(),anchors=new Map()
     let first,changedLabels=false
     for(const [label,opening,income,expense] of funds.rows){
@@ -49,6 +49,8 @@ const SheetGuide=(()=>{
       accounts.set(tag,accounts.has(tag)?null:{name,label,tag,income:income.addr,expense:expense.addr})
     }
     if(!first)return []
+    if(!hospital&&[...accounts.values()].includes(null))
+      return [{addr:first.income,title:'계좌명 중복',why:'자금 현황에 같은 이름의 계좌가 있어 자동 합산할 수 없습니다. 계좌 구분을 확인하세요.'}]
     if(!hospital)for(const {s,e} of p.merges||[]){
       if(s.c!==0||e.c>1||s.r===e.r||s.r<13)continue
       for(let i=s.r+1;i<=Math.min(e.r+1,350);i++)anchors.set(i,'A'+(s.r+1))

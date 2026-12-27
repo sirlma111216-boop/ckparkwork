@@ -508,7 +508,7 @@
   }
 
 
-  const bankName=v=>clean(v).replace(/은행|[()]/g,'')
+  const bankName=v=>clean(v).replace(/새마을금고/g,'새마을').replace(/은행|[()]/g,'')
   const monthPeriod=ym=>{
     const [year,mo]=ym.split('-'),last=new Date(Date.UTC(+year,+mo,0)).getUTCDate()
     return year+'년 '+mo+'월 01일 ~ '+year+'년 '+mo+'월 '+last+'일'
@@ -682,6 +682,8 @@
     const accounts=range(7,openingEnd-1).filter(i=>text(s,'A'+i))
     const bankKey=bankName
     const accountNames=new Set(accounts.map(i=>bankKey(text(s,'A'+i))))
+    const ambiguous=accountNames.size!==accounts.length||accountNames.has('')
+    if(ambiguous)out.issues.push('자금현황의 계좌명이 중복되거나 비어 있어 계정별 수입·지출 자동 합계를 보류했습니다.')
     const totalsByAccount={}
     const old=[]
     for(const [index,b] of blocks.slice(0,2).entries()){
@@ -695,12 +697,12 @@
         if(when&&when.slice(0,7)!==ym)old.push('C'+i)
         // If the last transaction moves away from an account, offer zero
         // for its old subtotal rather than leaving the prior amount in place.
-        if(!h.copy&&originalAccount&&(originalAccount!==account||when.slice(0,7)!==ym)&&
+        if(!ambiguous&&!h.copy&&originalAccount&&(originalAccount!==account||when.slice(0,7)!==ym)&&
            dateOf(s['C'+i]?.v,h.ctx.wb).slice(0,7)===ym){
           const oldKey=accounts.find(j=>bankKey(text(s,'A'+j))===originalAccount)
           if(oldKey!==undefined)totalsByAccount[oldKey] ||= [0,0]
         }
-        if(account&&when?.slice(0,7)===ym){
+        if(!ambiguous&&account&&when?.slice(0,7)===ym){
           const key=accounts.find(j=>bankKey(text(s,'A'+j))===account)
           if(key!==undefined){
             const bucket=totalsByAccount[key] ||= [0,0]

@@ -62,11 +62,16 @@ class SheetRows {
     const v=this.view,hit=this.selected()
     if(!hit)return
     const {group,r}=hit
-    const cells=group.inputs.map(c=>c+r)
+    const monthly=v.g.input.code==='ledger'&&[1,3].includes(v.g.input.g)&&
+      ['income','expense'].includes(group.role)&&group.inputs.join('')==='ACGKSW'
+    // The first line of a merged account block owns the label of every
+    // transaction below it. Erasing a transaction must not erase that label.
+    const cells=group.inputs.filter(c=>!monthly||c!=='A').map(c=>c+r)
     if(cells.some(a=>{const q=v.coord(a);return v.need(q.r,q.c)}))return v.info('셀을 읽은 다음 다시 선택하세요.')
     if(group.keys.some(c=>v.field(c+r).locked))return v.info('수식이 있는 항목은 비울 수 없습니다.')
     const list=cells.filter(a=>!v.field(a).locked&&String(v.field(a).value??'').trim()!=='')
-    if(!list.length||!confirm(`${group.title} ${r}행의 입력값을 비울까요?\n${list.join(', ')}\n이 행의 분류와 비고도 지웁니다. 수식과 다른 행은 유지됩니다.`))return
+    const note=monthly?'계좌 구분과 다른 행은 유지됩니다.':'이 행의 분류와 비고도 지웁니다. 수식과 다른 행은 유지됩니다.'
+    if(!list.length||!confirm(`${group.title} ${r}행의 입력값을 비울까요?\n${list.join(', ')}\n${note}`))return
     this.shown.delete(r)
     v.record(list.map(a=>v.parse(a,'')))
     v.g.recalc()
@@ -82,6 +87,7 @@ class SheetRows {
   open(group){
     const v=this.view,day=v.g.input.day,{title,items,inferred,role}=group
     const checklist=role==='checklist',readOnly=group.readOnly||v.readonly
+    const site=v.g.input.code==='ledger'&&[1,3].includes(v.g.input.g)&&['income','expense'].includes(role)&&group.inputs.join('')==='ACGKSW'
     const dated=items.some(x=>x.day)
     const dayOnly=items.some(x=>/^\d\d일$/.test(x.day))
     const matches=(x,day)=>day&&(x.day===day||x.day===day.slice(-2)+'일')
@@ -92,7 +98,7 @@ class SheetRows {
       <div class="sr-filters"><input id="sr-search" type="search" placeholder="항목명 또는 행 번호 찾기" aria-label="항목명 또는 행 번호 찾기">
       <select id="sr-mode" aria-label="표시할 내역">${readOnly?'':`<option value="free">${checklist?'미완료':'미입력'}</option><option value="filled">${checklist?'완료':'입력 내역'}</option>`}${dated?`<option value="day">날짜별</option>`:''}<option value="all">전체</option></select></div>
       ${dated?`<label id="sr-date">${dayOnly?'이 시트의 일자':'기준일'}<input type="date" id="sr-day" value="${esc(day)}"></label>`:''}
-      ${!readOnly&&!checklist?'<p class="sr-tip">이미 있는 항목을 수정할 때는 ‘입력 내역’을 선택하세요. 행을 누르면 원본 셀로 이동하며 ‘이 칸 설명’에서 입력 방법을 볼 수 있습니다.</p>':''}
+      ${!readOnly&&!checklist?site?'<p class="sr-tip">기존 거래는 ‘입력 내역’에서 찾아 행을 누르세요. C열 날짜, G열 계정, K열 내역, S열 금액을 확인하세요. 병합된 A열 계좌는 여러 거래가 함께 사용합니다.</p>':'<p class="sr-tip">이미 있는 항목을 수정할 때는 ‘입력 내역’을 선택하세요. 행을 누르면 원본 셀로 이동하며 ‘이 칸 설명’에서 입력 방법을 볼 수 있습니다.</p>':''}
       ${free?`<button id="sr-new" type="button">＋ ${role==='custom'?'첫 빈 칸':'빈 행에 직접 입력'} · ${esc(free.col)}${free.r}</button>`:''}
       <div id="sr-list"></div><small>${readOnly?'조회할 원본 셀로 이동합니다.':checklist?'업무를 누르면 해당 날짜의 체크 칸으로 이동합니다.':inferred?'선택한 셀로 이동합니다. 원본의 날짜와 집계 범위를 확인하세요.':'원본 양식의 항목을 고르거나 빈 행에 입력하세요. 항목을 누르면 해당 행만 펼쳐집니다.'}</small></div>`)
     const jump=item=>{

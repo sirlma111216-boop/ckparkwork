@@ -18,8 +18,8 @@
     const d=m&&m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0')
     return d&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d?d:''
   }
-  const bank=s=>s.replace(/은행/g,'')
-  const internal=v=>/예금대체|계좌대체|통장대체|계좌간(?:대체|이체)|내부이체|은행.*대체|^대체$/.test(v)
+  const bank=s=>s.replace(/은행|[()]/g,'').replace(/^새마을금고$/,'새마을')
+  const internal=v=>/예금대체|계좌대체|통장대체|계좌간(?:대체|이체)|내부이체|은행.*대체|(?:→|->).+대체$|^대체$/.test(v)
   const add=(r,key,msg)=>{if(!(r[key]||=[]).includes(msg))r[key].push(msg)}
   const remove=(r,msg)=>{r.issues=r.issues.filter(v=>v!==msg)}
   const carry='직전 장부 마감 잔액과 이월 잔액 불일치'
@@ -149,5 +149,123 @@
       }
     }
   }
-  self.FlowSites={reconcile}
+  // These auxiliary sheets are not dated postings. Only their own arithmetic
+  // is comparable; never feed a forecast or sales figure back into cash flow.
+  function related(wb,g){
+    const result=[]
+    for(const [i,name] of wb.SheetNames.entries()){
+      const s=wb.Sheets[name]
+      if(!s||wb.Workbook?.Sheets?.[i]?.Hidden)continue
+      const checks=[]
+      const n=a=>s[a]?.t==='n'?numeric(s,a):NaN
+      const total=(c,from,to)=>{
+        let sum=0
+        for(let r=from;r<=to;r++)sum+=n(c+r)
+        checks.push(Number.isSafeInteger(sum)&&sum===n(c+(to+1)))
+      }
+      if(g===1&&text(s,'A1')==='상가손익현황'&&text(s,'B2')==='매출'&&text(s,'C2')==='비용'&&
+        text(s,'D2')==='매출-비용'&&text(s,'A14')==='합계'){
+        for(let r=3;r<=14;r++)checks.push(n('B'+r)-n('C'+r)===n('D'+r))
+        for(const c of 'BCD')total(c,3,13)
+        result.push({kind:'profit',checked:checks.length,matched:checks.every(Boolean)})
+      }else if(g===3&&text(s,'A1')==='지출예상금액'&&text(s,'A4')==='대출이자'&&text(s,'A5')==='토지세'&&
+        /필요예상금액/.test(text(s,'A10'))){
+        for(const c of 'BCD')total(c,4,5)
+        total('C',8,9)
+        result.push({kind:'forecast',checked:checks.length,matched:checks.every(Boolean)})
+      }
+    }
+    return result
+  }
+  const summary=()=>({income:0,expense:0,moveIn:0,moveOut:0})
+  const changed=v=>v.income+v.moveIn-v.expense-v.moveOut
+  function audit(wb,g,records,layouts,day){
+    const old=!!wb.Workbook?.WBProps?.date1904,links=related(wb,g)
+    for(const rec of records){
+      if(!layouts.has(rec))continue
+      const {s,list}=layouts.get(rec),top=list[0].first-4
+      const until=/예금계/.test(text(s,'A'+(top-1)))?top-1:top
+      const map=new Map(),monthly=summary(),issues=[],days=new Map()
+      const warn=msg=>{if(!issues.includes(msg))issues.push(msg)}
+      const start=d=>{
+        if(!days.has(d))days.set(d,{date:d,...summary(),count:0,byAccount:new Map()})
+        return days.get(d)
+      }
+      const current=day&&date(day,old)===day&&day.slice(0,7)===rec.date
+      if(current)start(day)
+      let opening=0,closing=0
+      for(let row=7;row<until;row++){
+        const name=bank(text(s,'A'+row)),[begin,inc,exp,end]=[...'GKOS'].map(c=>numeric(s,c+row))
+        if(!name&&[begin,inc,exp,end].every(v=>v===0))continue
+        if(!name||map.has(name)){warn('자금현황 계좌 구분 확인 필요');continue}
+        if(![begin,inc,exp,end].every(Number.isSafeInteger)||begin+inc-exp!==end)
+          warn('자금현황 '+row+'행의 기초·입출금·마감 잔액 불일치')
+        opening+=begin;closing+=end
+        map.set(name,{row,begin,end,inc,exp,...summary()})
+      }
+      if(!map.size||opening!==rec.opening||closing!==rec.closing)warn('계좌별 기초·마감 잔액 합계 확인 필요')
+      for(const [side,{first,end,last}] of list.entries()){
+        for(let r=first;r<end;r++){
+          const n=numeric(s,'S'+r),d=date(val(s,'C'+r),old)
+          if(!Number.isSafeInteger(n)){warn('금액 확인 필요 · S'+r);continue}
+          if(!n){
+            if(current&&d===day&&val(s,'S'+r)==='')warn('당일 거래의 금액 미입력 · S'+r)
+            continue
+          }
+          if(r>last||!d.startsWith(rec.date+'-')){warn('당월 명세 범위·거래일 확인 필요');continue}
+          const m=s['!merges']?.find(({s,e})=>s.c===0&&e.c<=1&&s.r<=r-1&&e.r>=r-1)
+          const anchor=m?m.s.r+1:r,account=map.get(bank(text(s,'A'+anchor)))
+          const move=internal(text(s,'G'+r))||internal(text(s,'K'+r))
+          const field=move?side?'moveOut':'moveIn':side?'expense':'income'
+          const t=start(d)
+          t[field]+=n;t.count++;monthly[field]+=n
+          if(!account){warn('거래 계좌를 확인할 수 없는 명세가 있습니다.');continue}
+          if(!t.byAccount.has(account))t.byAccount.set(account,summary())
+          t.byAccount.get(account)[field]+=n
+          account[field]+=n
+        }
+      }
+      for(const a of map.values()){
+        if(a.income+a.moveIn!==a.inc||a.expense+a.moveOut!==a.exp)
+          warn('자금현황 '+a.row+'행과 계좌별 입출금 명세 불일치')
+      }
+      for(const t of days.values())if(t.moveIn!==t.moveOut)warn('계좌 대체 입출금 일자·금액 확인 필요')
+      const sheetIncome=numeric(s,'K'+top),sheetExpense=numeric(s,'O'+top)
+      const detailIncome=numeric(s,'S'+list[0].end),detailExpense=numeric(s,'S'+list[1].end)
+      const grossIn=monthly.income+monthly.moveIn,grossOut=monthly.expense+monthly.moveOut
+      if(![grossIn,grossOut].every(Number.isSafeInteger)||sheetIncome!==grossIn||sheetExpense!==grossOut||
+        detailIncome!==grossIn||detailExpense!==grossOut)warn('월간 자금현황·시트 소계와 당월 명세 합계 불일치')
+      const matched=!issues.length&&!rec.issues.length
+      const finite=n=>Number.isSafeInteger(n)?n:null
+      rec.monthCheck={...monthly,opening:rec.opening,closing:rec.closing,matched,
+        sheetIncome:finite(sheetIncome),sheetExpense:finite(sheetExpense),
+        detailIncome:finite(detailIncome),detailExpense:finite(detailExpense),
+        incomeDiff:finite(sheetIncome-grossIn),expenseDiff:finite(sheetExpense-grossOut),issues}
+      rec.related=links
+      if(!current)continue
+      const balances=new Map([...map.values()].map(a=>[a,a.begin]))
+      let total=opening
+      const results=[]
+      for(const t of [...days.values()].sort((a,b)=>a.date.localeCompare(b.date))){
+        const {byAccount,...out}=t
+        out.opening=matched?total:null
+        total+=changed(t)
+        out.closing=matched?total:null
+        out.empty=matched&&!t.count
+        out.accounts=[]
+        out.issues=issues.slice()
+        out.advice=[]
+        if(!matched&&!t.count)out.income=out.expense=out.moveIn=out.moveOut=null
+        if(matched)for(const [a,begin] of balances){
+          const change=byAccount.get(a)||summary(),end=begin+changed(change)
+          out.accounts.push({row:a.row,opening:begin,...change,closing:end})
+          balances.set(a,end)
+        }
+        if(t.date===day)rec.day=out
+        results.push(out)
+      }
+      rec.days=results
+    }
+  }
+  self.FlowSites={reconcile,audit}
 })()

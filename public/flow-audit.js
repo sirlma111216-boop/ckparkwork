@@ -53,7 +53,7 @@
     if(v===null)flag(rec,label+' 결과 확인 필요')
     else if(!eq(v,expected))flag(rec,label+' 불일치')
   }
-  const transfer=v=>/예금대체|계좌대체|통장대체|계좌간(?:대체|이체)|내부이체|은행.*대체|^대체$/.test(v)
+  const transfer=v=>/예금대체|계좌대체|통장대체|계좌간(?:대체|이체)|내부이체|은행.*대체|(?:→|->).+대체$|^대체$/.test(v)
   function detail(rec,s,block,label,from=block.first,excludeMove=false){
     const {col,first,last,end}=block
     let total=0,moved=0
@@ -209,7 +209,7 @@
     }
     return {post,finish}
   }
-  function annual(s,name,old){
+  function annual(s,name,old,layouts){
     const n=name.trim().match(/^((?:19|20|21)\d{2})[.년/-](1[0-2]|0?[1-9])월?$/)
     if(!n||text(s,'K6')!=='수입'||text(s,'O6')!=='지출')return
     const date=n[1]+'-'+pad(n[2])
@@ -218,6 +218,7 @@
     if(list.length!==2||list[0].end>=list[1].first||
        !text(s,'A'+(list[0].first-2)).includes('수입')||!text(s,'A'+(list[1].first-2)).includes('지출'))return
     const rec=create(date),group=series(rec)
+    layouts?.set(rec,{s,list})
     const totals=[]
     for(const [i,b] of list.entries()){
       totals.push(detail(rec,s,b,i?'지출':'수입'))
@@ -301,7 +302,8 @@
     return group.finish()
   }
   const byDate=(a,b)=>a.date.localeCompare(b.date)
-  function inspect(wb,k,g){
+  function inspect(wb,k,g,checkDay){
+    const layouts=new Map()
     const old=!!wb?.Workbook?.WBProps?.date1904,months=new Map(),entries=new Map()
     const stamps=new Set(),shapes=new Map()
     if(k==='report')for(const [i,name] of (wb?.SheetNames||[]).entries()){
@@ -324,7 +326,7 @@
         continue
       }
       const rec=g===2&&(k==='ledger'||k==='report')?daily(s,name,k==='report',old,stamps,shapes):
-        k==='ledger'&&(g===1||g===3)?annual(s,name,old):null
+        k==='ledger'&&(g===1||g===3)?annual(s,name,old,layouts):null
       if(!rec)continue
       if(entries.has(rec.date)){
         const issue=create(rec.date)
@@ -349,17 +351,35 @@
       if(g===2&&k==='ledger')self.FlowStatement?.carry(prev,cur)
       if(valid(prev.closing)&&valid(cur.opening)&&!eq(prev.closing,cur.opening))flag(cur,'직전 장부 마감 잔액과 이월 잔액 불일치')
     }
+    if(layouts.size)self.FlowSites?.audit(wb,g,records,layouts,checkDay)
     return records
   }
   // A later working day legitimately changes the whole workbook. Compare
   // only the chosen day's cells on reopening a saved close-out check.
-  async function dayStamp(wb,k,day){
+  async function dayStamp(wb,k,day,g){
     const old=!!wb.Workbook?.WBProps?.date1904,parts=[]
     for(const [i,name] of wb.SheetNames.entries()){
       const s=wb.Sheets[name]
       if(!s||wb.Workbook?.Sheets?.[i]?.Hidden)continue
       let rows
-      if(k==='monthly'){
+      if(k==='ledger'&&[1,3].includes(g)){
+        const layouts=new Map(),rec=annual(s,name,old,layouts)
+        if(!rec||rec.date!==day.slice(0,7)||dayOf(day,old)!==day)continue
+        // Include the opening balances and earlier movements that determine
+        // today's opening, but not later postings or mutable monthly totals.
+        const {list}=layouts.get(rec),top=list[0].first-4
+        rows=new Set()
+        for(let r=7;r<=top;r++)for(const col of 'AG')rows.add(col+r)
+        for(const {first,end} of list)for(let r=first;r<end;r++){
+          const d=dayOf(s['C'+r]?.v,old)
+          if(d!==day&&(!amount(s,'S'+r)||d>day||!d.startsWith(rec.date+'-')))continue
+          const anchor=s['!merges']?.find(({s,e})=>s.c===0&&e.c<=1&&s.r<=r-1&&e.r>=r-1)
+          rows.add('A'+(anchor?anchor.s.r+1:r))
+          for(const col of d===day?'ACGKSW':'CS')rows.add(col+r)
+        }
+        parts.push([g,day,name,list,[...rows].sort().map(a=>[a,s[a]?.t,s[a]?.f,s[a]?.v])])
+        continue
+      }else if(k==='monthly'){
         const part=monthlyPart(s,name,old)
         if(!part||part.date!==day.slice(0,7))continue
         const {b,field}=part,income=field==='income'

@@ -14,7 +14,8 @@ class RelatedBooks {
   async init(){
     const last=await SheetStore.get(this.key).catch(()=>null)
     this.prefs=last?.prefs||{}
-    if(last?.hash===this.grid.input.diskHash)this.last=last
+    if(last?.hash===this.grid.input.diskHash)this.before=this.last=last
+    if(typeof DayRelations!=='undefined')this.dayBefore=await DayRelations.snapshot(this.day,this.id)
   }
   docs(){
     return [...ExcelLinks.rows.values()].filter(r=>r.handle&&!r.missing).map(r=>{
@@ -139,7 +140,8 @@ class RelatedBooks {
     try{await task}finally{a.running=null}
   }
   async run(hash,jobs){
-    const state=this.last={flow:true,hash,prefs:this.prefs,pending:true,results:[],jobs:[...jobs]}
+    const state=this.last={flow:true,day:this.day,hash,prefs:this.prefs,pending:true,results:[],jobs:[...jobs]}
+    const traces=new Map()
     const seen=new Set([this.id]),docs=this.docs()
     if(this.grid.flow)for(const k of Object.keys(this.grid.flow.targets)){
       const row=this.grid.flow.choose(k).row
@@ -150,6 +152,7 @@ class RelatedBooks {
     const persist=()=>SheetStore.commit([[this.key,state]])
     try{
       await persist()
+      if(typeof DayRelations!=='undefined')await DayRelations.record(this.day,this.id,state,traces)
       for(const job of jobs){
         const source=docs.find(r=>r.id===job.id)
         if(!source)throw Error('원본 연결을 확인하세요.')
@@ -158,6 +161,8 @@ class RelatedBooks {
         if(docs.length<2){state.jobs=state.jobs.filter(j=>j!==job);continue}
         this.worker=new Worker('rel-worker.js')
         const {changes,links}=await this.ask({...job,source,file:current.file,docs,day:this.day})
+        const earlier=traces.get(job.id)
+        traces.set(job.id,{...earlier,hash:job.hash,checks:[...(earlier?.checks||[]),...changes.filter(x=>!x.derived)]})
         const attempt={id:source.id,hash:job.hash,standardFlow:job.standardFlow,changes}
         const plans=[],holds=[]
         const remaining=links.filter(x=>!seen.has(x.id))
@@ -167,7 +172,7 @@ class RelatedBooks {
           const r=ExcelLinks.rows.get(link.id)
           const target=docs.find(t=>t.id===link.id)
           if(!r||!target||r.error||!r.checked){
-            if(link.external)holds.push({id:link.id,issues:['참조 파일을 읽을 수 없습니다.']})
+            if(link.external||link.table||link.mods.length)holds.push({id:link.id,issues:['연결 파일을 읽을 수 없습니다.']})
             continue
           }
           try{
@@ -206,6 +211,7 @@ class RelatedBooks {
               state.jobs.push(follow)
             }
           }catch(e){result.issues.push(e.message)}
+          if(!result.issues.length)traces.set(p.id,{hash:ExcelLinks.rows.get(p.id)?.hash,checks:p.checks||[],from:job.id})
           if(result.issues.length)holds.push(result)
           else state.results.push(result)
         }
@@ -219,6 +225,10 @@ class RelatedBooks {
       state.results.push({issues:[e.message||'연관 파일 확인에 실패했습니다.']})
       await persist().catch(()=>{})
     }finally{
+      if(typeof DayRelations!=='undefined'){
+        try{await DayRelations.record(this.day,this.id,state,traces)}
+        catch{state.pending=true;state.results.push({issues:['하루 마감 기록을 저장하지 못했습니다. 저장 공간을 확인하세요.']});await persist().catch(()=>{})}
+      }
       this.worker?.terminate()
       this.worker=null
       this.busy=false
@@ -254,7 +264,11 @@ class RelatedBooks {
         })
       }catch{failed.push(ExcelLinks.rows.get(id)?.name||'연결 문서')}
     }
-    await SheetStore.commit([],[this.key])
+    if(typeof DayRelations!=='undefined')await DayRelations.undo(this.day,this.id,failed.length>0,this.dayBefore)
+    if(!failed.length){
+      if(this.before)await SheetStore.commit([[this.key,this.before]])
+      else await SheetStore.commit([],[this.key])
+    }
     if(failed.length)alert('외부 변경 또는 파일 잠금으로 복원하지 못했습니다.\n'+failed.join('\n'))
   }
 }

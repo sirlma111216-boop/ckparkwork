@@ -25,7 +25,7 @@ run(async({p,valid,writes,tab,width})=>{
   await button('오늘 실행으로').click()
   await button('하루 마감').click()
   const dlg=p.getByRole('dialog',{name:/하루 마감 점검/})
-  await dlg.getByText(/확인할 장부 3개/).waitFor()
+  await dlg.getByText(/확인할 장부 5개/).waitFor()
   await button('점검 기록 저장').click()
   await dlg.getByText(/점검 기록 저장됨/).waitFor()
   await valid()

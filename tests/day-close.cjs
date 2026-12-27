@@ -25,13 +25,19 @@ function fixture(){
       Date.parse(t.d)>=Date.parse(d)-31*86400000&&(!t.n||t.d>=ctx.db.start||t.p)),
     openApprovalQueue:()=>actions.push(['approvals']),page:i=>actions.push(['page',i]),
     edit:i=>{$('modal').showModal();actions.push(['edit',i])},
-    NextBooks:{belongs:(r,m)=>r.flowMonths.includes(m)},
+    NextBooks:{belongs:(r,m)=>r.flowMonths.includes(m)},DayRelations:{audit:async()=>[]},
     ExcelLinks:{rows,read:async id=>rows.get(id),refresh(){},launch:(...args)=>actions.push(args)},
     SheetStore:{get:async id=>store.get(id),commit:async pairs=>pairs.forEach(([k,v])=>store.set(k,v)),
-      run:async job=>{assert.equal(job.action,'period');return books[job.kind]}}}
+      run:async job=>{assert.equal(job.action,'period');return books[job.g===2?job.kind:job.g]}}}
   vm.runInNewContext(code,ctx)
   const open=()=>ctx.window.DayClose.open()
   function linked(){
+    for(const g of [1,3]){
+      const id='branch'+g
+      rows.set(id,{id,k:'ledger',g,hash:id,file:{},handle:{},checked:true,rootName:'work',flowMonths:[ym]})
+      books[g]=[{date:ym,issues:[],day:{date:day,income:10*g,expense:5,opening:700,closing:695+10*g,accounts:[{}],count:2},
+        monthCheck:{income:10*g,expense:5,matched:true}}]
+    }
     for(const k of ['ledger','report','monthly']){
       rows.set(k,{id:k,k,hash:k+'1',file:{},handle:{},checked:true,g:2,rootName:'work',flowMonths:[ym],lastDay:day,lastEdit:1})
       const rec={date:day,income:120,expense:40,issues:[]}
@@ -67,7 +73,7 @@ test('the entire pool is checked, counting only due stages and leaving later app
   await new Promise(r=>setImmediate(r))
   assert.equal($('writer').open,true)
 })
-test('three fresh records confirm the selected day, with local summary only and date-preserving book navigation',async()=>{
+test('five primary books cover three sites with local summary only and date-preserving navigation',async()=>{
   const {actions,store,open,linked,$}=fixture()
   linked()
   $('writer').setAttribute('aria-label','엑셀 양식')
@@ -84,10 +90,27 @@ test('three fresh records confirm the selected day, with local summary only and 
   assert.deepEqual(actions,[['report',true,false,day]])
   assert.equal($('writer').getAttribute('aria-label'),'엑셀 양식')
 })
+test('site summaries expose missing evidence, then surface the affected business and actual issue',async()=>{
+  const {ctx,open,linked,$,books,rows}=fixture()
+  linked()
+  ctx.DayRelations.audit=async(day,base)=>{
+    base.find(b=>b.g===1).external=false
+    return []
+  }
+  await open()
+  assert.match($('dc-state').textContent,/증빙 확인 필요.*통장·수납 미확인 상가/)
+  assert.match($('dc-sites').innerHTML,/병원.*상가.*아키디컬/s)
+  assert.match($('dc-sites').innerHTML,/순증감 \+25원/)
+  books[1][0].day.issues=['월간 합계 불일치']
+  rows.delete('branch3')
+  await $('dc-refresh').onclick()
+  assert.match($('dc-state').textContent,/확인할 장부 2개/)
+  assert.match($('dc-books').innerHTML,/상가<span>확인 필요 1건.*월간 합계 불일치.*아키디컬<span>확인 필요 1건/s)
+})
 test('missing links, duplicate ledgers, absent evidence and stale histories cannot mark the day complete',async()=>{
   const {open,linked,$,rows,store}=fixture()
   await open()
-  assert.match($('dc-state').textContent,/확인할 장부 3개/)
+  assert.match($('dc-state').textContent,/확인할 장부 5개/)
   const status=linked()
   rows.set('second',{...rows.get('ledger'),id:'second'})
   await $('dc-refresh').onclick()

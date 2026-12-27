@@ -39,36 +39,62 @@ window.DayClose=(()=>{
     }).join('')}</details>`
   }
 
-  function pick(k,day,source,prefs){
+  function pick(k,day,source,prefs,g=2){
     const ym=day.slice(0,7)
-    const list=[...ExcelLinks.rows.values()].filter(r=>r.g===2&&r.k===k&&!r.missing&&
+    const list=[...ExcelLinks.rows.values()].filter(r=>r.g===g&&r.k===k&&!r.missing&&
       (!source||r.rootName===source.rootName)&&NextBooks.belongs(r,ym))
-    const chosen=k==='ledger'&&list.length>1&&typeof StartGuide!=='undefined'&&(group<=0||group===2)?
-      StartGuide.chosen(list)?.id:prefs?.[k]
+    const chosen=k==='ledger'&&list.length>1&&typeof StartGuide!=='undefined'?
+      StartGuide.chosen(list,g)?.id:prefs?.[k]
     if(chosen==='off')return {issue:'연결이 꺼져 있습니다.'}
     const row=chosen?list.find(r=>r.id===chosen):list.length===1?list[0]:null
-    if(!row)return {issue:chosen?'지정한 연결 파일을 찾을 수 없습니다.':list.length?'같은 달 장부가 여러 개입니다. 연결 대상을 확인하세요.':'이달의 연결 파일이 없습니다.'}
+    if(!row)return {issue:chosen?'지정한 연결 파일을 찾을 수 없습니다.':list.length?'같은 달 장부가 여러 개입니다. 길잡이에서 해당 사업장의 장부를 선택하세요.':g!==2?'해당 연도 경리일보의 월 시트를 찾지 못했습니다. 폴더와 귀속월을 확인하세요.':'이달의 연결 파일이 없습니다.'}
     if(!row.handle||row.error)return {issue:'연결 파일의 권한과 열기 제한을 확인하세요.'}
     if(!row.checked)return {issue:'폴더 분류가 끝나면 다시 점검하세요.'}
     return {row}
   }
 
-  async function inspect(day,k,source,prefs){
-    const {row,issue}=pick(k,day,source,prefs)
-    const result={k,issues:issue?[issue]:[],notes:[]}
+  async function inspect(day,k,source,prefs,g=2){
+    const {row,issue}=pick(k,day,source,prefs,g)
+    const result={k,g,issues:issue?[issue]:[],notes:[]}
     if(!row)return result
     try{
       const src=await ExcelLinks.read(row.id)
-      if(!src?.file||src.g!==2||src.k!==k||!NextBooks.belongs(src,day.slice(0,7)))throw Error()
+      if(!src?.file||src.g!==g||src.k!==k||!NextBooks.belongs(src,day.slice(0,7)))throw Error()
       result.src=src
-      const records=await SheetStore.run({action:'period',file:src.file,kind:k,g:2,checkDay:day})
-      const period=k==='monthly'?day.slice(0,7):day
+      const records=await SheetStore.run({action:'period',file:src.file,kind:k,g,checkDay:day})
+      const period=k==='monthly'||g!==2?day.slice(0,7):day
       const matches=records.filter(t=>t.date===period)
       if(matches.length!==1){result.issues.push(matches.length?'같은 기간의 시트가 중복됩니다.':'선택한 날짜의 자료를 찾지 못했습니다.');return result}
       const rec=matches[0]
       result.stamp=rec.dayStamp
       result.issues.push(...(rec.issues||[]))
       result.notes.push(...(rec.advice||[]))
+      if(g!==2){
+        result.title='경리일보 · '+Number(day.slice(5,7))+'월 시트'
+        result.value=rec.day
+        const v=rec.day,m=rec.monthCheck
+        if(!v||!m)result.issues.push('선택한 날짜의 거래 구역과 합계 범위를 확인하세요.')
+        else{
+          result.issues.push(...new Set([...(v.issues||[]),...(m.issues||[])]))
+          if(!m.matched&&!result.issues.length)result.issues.push('월 시트와 명세의 합계를 확인하세요.')
+          if(v.empty)result.notes.push('선택일 거래 없음 · 월 시트의 날짜와 잔액을 확인했습니다.')
+          if(m.matched){
+            result.notes.push('월 누계 수입 '+money(m.income)+' · 지출 '+money(m.expense))
+            result.notes.push('계좌 '+v.accounts.length+'개 · 거래 명세, 소계, 자금현황과 이월 잔액 일치')
+          }
+          if(v.moveIn||v.moveOut)result.notes.push('내부 대체 · 입금 '+money(v.moveIn)+' / 출금 '+money(v.moveOut))
+          if(![v.income,v.expense,v.opening,v.closing].every(Number.isFinite))result.issues.push('날짜와 계좌별 잔액 확인이 필요합니다.')
+        }
+        for(const x of rec.related||[]){
+          const label=x.kind==='profit'?'상가손익':'지출예상금액'
+          if(x.matched)result.notes.push(label+' · 산술 검산 '+x.checked+'개 일치 (실거래 합계에서 제외)')
+          else result.issues.push(label+'의 계산식을 확인하세요.')
+        }
+        if(src.lastDay===day&&src.lastEdit&&!src.changed)result.notes.push('PC 저장 기록 확인')
+        else if(src.changed)result.notes.push('외부 변경 후 현재 파일을 다시 읽었습니다.')
+        result.issues=[...new Set(result.issues)]
+        return result
+      }
       const daily=k==='monthly'?rec.days?.filter(t=>t.date===day):[rec]
       if(daily?.length!==1){result.issues.push('해당 날짜의 수입·지출 내역을 확인하세요.');return result}
       result.value=daily[0]
@@ -120,16 +146,33 @@ window.DayClose=(()=>{
       if(diffs.length)target.issues.push(...new Set(diffs))
       else target.notes.push('당일 수입·지출 합계 일치')
     }
+    for(const g of [1,3]){
+      const branch=await inspect(day,'ledger',null,null,g)
+      const proof=prior?.proof?.[g+'-ledger']
+      if(branch.stamp&&proof?.id===branch.src?.id&&proof?.stamp){
+        if(proof.stamp===branch.stamp)branch.notes.push('점검 당시의 선택일 거래와 일치')
+        else branch.notes.push('점검 이후 선택일 거래가 변경되었습니다. 금액을 확인하고 기록을 갱신하세요.')
+      }
+      results.push(branch)
+    }
     return results
   }
 
-  function bookHTML(b){
+  function bookHTML(b,index){
     const v=b.value
-    return `<div class="dc-book"><div class="bar"><strong class="grow">${kinds[b.k]}</strong>
-      ${b.src?`<button data-book="${b.k}" aria-label="${kinds[b.k]} 열기">열기 ›</button>`:''}</div>
+    const title=b.title||kinds[b.k]
+    const id=b.g===2&&kinds[b.k]&&!b.extra?b.k:'item-'+index
+    return `<div class="dc-book"><div class="bar"><strong class="grow">${esc(title)}</strong>
+      ${b.peer?`<button data-peer="${index}">명세서 열기</button>`:''}
+      ${b.src?`<button data-book="${id}" aria-label="${esc(groups[b.g]+' '+title)} 열기">열기 ›</button>`:''}</div>
+      ${b.extra&&b.src?'<small>'+esc(b.src.path||b.src.name)+'</small>':''}
+      ${(b.taxes||[]).map((r,i)=>`<button data-tax="${index},${i}">원천세 열기 · ${esc(r.path||r.name)}</button>`).join('')}
+      ${v&&b.g!==2?'<small>기초 잔액 '+money(v.opening)+' · 거래 '+v.count+'건</small>':''}
       ${v?`<div>수입 ${money(v.income)} · 지출 ${money(v.expense)}</div>`:''}
       ${v&&b.k==='ledger'?'<div>마감 잔액 '+money(v.closing)+'</div>':''}
+      ${v?.accounts?.length?`<details><summary>계좌별 잔액 보기</summary>${v.accounts.map(a=>`<small>원본 ${a.row}행 · ${money(a.opening)} → ${money(a.closing)}</small>`).join('')}</details>`:''}
       ${b.notes.map(msg=>'<small>'+esc(msg)+'</small>').join('')}
+      ${b.unused?.length?`<details><summary>선택일 내역이 없는 자료 ${b.unused.length}개</summary>${b.unused.map(s=>'<small>'+esc(s)+'</small>').join('')}</details>`:''}
       ${b.issues.map(msg=>'<p class="dc-warn">'+esc(msg)+'</p>').join('')}</div>`
   }
 
@@ -153,13 +196,14 @@ window.DayClose=(()=>{
       <div class="dc-head bar"><div class="grow"><small>${esc(day)} · 전체 사업장</small><h2>하루 마감 점검</h2></div>
         <button id="dc-refresh">다시 점검</button><button id="dc-close">닫기 ✕</button></div>
       <div id="dc-state" role="status"></div>
+      <nav id="dc-sites" aria-label="사업장별 마감 결과로 이동"></nav>
       <div class="dc-foot"><div class="bar"><div class="grow">
         <p>결재 요청·승인, 송금, 보고서 전송은 직접 진행하세요.</p>
         <small>점검 결과는 이 브라우저에만 저장됩니다.</small><span id="dc-log" role="status"></span></div>
         <button id="dc-save" class="primary">점검 기록 저장</button></div></div>
       <div class="dc-grid"><section><h3>처리할 일</h3><p>현재 진행 기준입니다. 항목을 눌러 처리하세요. 지난 일일 루틴은 제외합니다.</p>
         <div id="dc-tasks"></div><button id="dc-approval">결재 관리 ›</button></section>
-        <section><h3>병원 장부 확인</h3><p>이 PC에 저장된 파일과 선택일의 반영 기록을 확인합니다.</p><div id="dc-books"></div>
+        <section><h3>사업장별 장부 대조</h3><p>선택일 거래와 관련 자료를 이 PC에서 다시 읽습니다. 원본은 변경하지 않습니다.</p><div id="dc-books"></div>
         <button id="dc-folder">폴더와 연결 파일 확인 ›</button></section></div></div>`
     root.oncancel=e=>{e.preventDefault();close()}
     $('dc-close').onclick=close
@@ -176,6 +220,7 @@ window.DayClose=(()=>{
     $('dc-state').textContent='장부 확인 중…'
     $('dc-state').className=''
     $('dc-books').textContent='연결한 엑셀 파일을 읽고 있습니다.'
+    $('dc-sites').innerHTML=''
     $('dc-save').disabled=$('dc-refresh').disabled=true
     $('dc-log').textContent=''
     $('dc-tasks').innerHTML=section('일일 루틴',p.routine,day,true)+section('선택일에 할 단계',p.due,day,true)+
@@ -198,14 +243,49 @@ window.DayClose=(()=>{
       const prior=await local(key)
       const books=await reconcile(day,prior)
       if(state!==s)return
-      $('dc-books').innerHTML=books.map(bookHTML).join('')
+      const extra=await DayRelations.audit(day,books,msg=>{if(state===s)$('dc-books').textContent=msg},()=>state!==s)
+      if(state!==s)return
+      books.push(...extra)
+      const sites=[2,1,3,0].map(g=>{
+        const group=books.filter(b=>b.g===g),ledger=group.find(b=>b.k==='ledger'&&!b.extra)
+        const count=group.filter(b=>b.issues.length).length
+        const status=count?'확인 필요 '+count+'건':'점검 항목 '+group.length+'건'
+        return {g,group,ledger,count,status}
+      }).filter(s=>s.group.length)
+      $('dc-sites').innerHTML=sites.map(({g,ledger,count,status})=>{
+        const v=ledger?.value
+        const delta=v&&Number.isFinite(v.income)&&Number.isFinite(v.expense)?v.income-v.expense:null
+        return `<button type="button" class="c${g}" data-site="${g}"><strong>${esc(groups[g])} ›</strong><span class="${count?'dc-flag':''}">${status}</span>
+          ${delta!==null?'<span>순증감 '+(delta>0?'+':'')+money(delta)+'</span>':''}
+          ${ledger?.external===false?'<span class="dc-flag">통장·수납 미확인</span>':''}</button>`
+      }).join('')
+      $('dc-books').innerHTML=sites.map(({g,group,status})=>{
+        return `<section id="dc-site-${g}" tabindex="-1" class="dc-site c${g}"><h4>${esc(groups[g])}<span>${status}</span></h4>${group.map(b=>bookHTML(b,books.indexOf(b))).join('')}</section>`
+      }).join('')
+      for(const el of $('dc-sites').querySelectorAll('[data-site]'))el.onclick=()=>{
+        const dest=$('dc-site-'+el.dataset.site)
+        dest.focus({preventScroll:true})
+        dest.scrollIntoView({block:'start'})
+      }
+      for(const el of $('dc-books').querySelectorAll('[data-tax]')){
+        const [i,j]=el.dataset.tax.split(',')
+        const tax=books[i].taxes[j]
+        el.onclick=()=>{close();ExcelLinks.launch(tax.id,true,false,day)}
+      }
+      for(const el of $('dc-books').querySelectorAll('[data-peer]')){
+        const b=books[+el.dataset.peer]
+        el.onclick=()=>{close();ExcelLinks.launch(b.peer.id,true,false,b.openDay||day)}
+      }
       for(const el of $('dc-books').querySelectorAll('[data-book]')){
-        const b=books.find(x=>x.k===el.dataset.book)
-        el.onclick=()=>{close();ExcelLinks.launch(b.src.id,true,false,day)}
+        const key=el.dataset.book
+        const b=key.startsWith('item-')?books[Number(key.slice(5))]:books.find(x=>x.k===key)
+        el.onclick=()=>{close();ExcelLinks.launch(b.src.id,true,false,b.openDay||day)}
       }
       const missing=books.filter(b=>b.issues.length).length
-      const label=day>today?'예정일 미리보기':p.remaining||missing?'확인 필요':'하루 점검 완료'
-      const summary=label+' · 미처리 업무 '+p.count+'건 · 남은 단계 '+p.remaining+'개 · 확인할 장부 '+missing+'개'
+      const uncovered=sites.filter(x=>x.ledger?.external===false).map(x=>groups[x.g])
+      const label=day>today?'예정일 미리보기':p.remaining||missing?'확인 필요':uncovered.length?'장부 점검 완료 · 증빙 확인 필요':'하루 점검 완료'
+      const summary=label+' · 미처리 업무 '+p.count+'건 · 남은 단계 '+p.remaining+'개 · 확인할 장부 '+missing+'개'+
+        (uncovered.length?' · 통장·수납 미확인 '+uncovered.join(', '):'')
       $('dc-state').textContent=summary
       if(label!=='하루 점검 완료')$('dc-state').className='dc-attention'
       $('dc-log').textContent=prior?'직전 기록 · '+prior.at+' · '+prior.summary:''
@@ -216,9 +296,9 @@ window.DayClose=(()=>{
         const at=new Date().toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})
         try{
           const record={flow:true,at,summary}
-          if(!missing&&books.every(b=>b.stamp)){
-            record.proof=Object.fromEntries(books.map(b=>[b.k,{id:b.src.id,stamp:b.stamp}]))
-          }else if(prior?.proof)record.proof=prior.proof
+          const proof={...prior?.proof}
+          for(const b of books)if(!b.extra&&!b.issues.length&&b.stamp)proof[b.g===2?b.k:b.g+'-'+b.k]={id:b.src.id,stamp:b.stamp}
+          if(Object.keys(proof).length)record.proof=proof
           await SheetStore.commit([[key,record]])
           if(state===s)$('dc-log').textContent='점검 기록 저장됨 · '+at
         }catch{if(state===s)$('dc-log').textContent='기기 저장 공간을 확인한 뒤 다시 시도하세요.'}

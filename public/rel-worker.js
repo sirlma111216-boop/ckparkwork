@@ -34,7 +34,9 @@ async function targetPlan({target,file,link,history}){
     issues.push(...calc.issues)
   }
   const children=edits.map(e=>({...e,before:target.wb.Sheets[e.sheet][e.addr]?.v??''}))
-  return {sheet,edits,children,records,matched,issues,notes,formulaCaches,formulas,scope,
+  const checks=plan.edits.map(({sheet,addr,raw})=>({sheet,addr,raw}))
+  for(const c of formulaCaches)if(c.external)for(const [addr,raw] of Object.entries(c.values))checks.push({sheet:c.sheet,addr,raw,formula:target.wb.Sheets[c.sheet][addr].f})
+  return {sheet,edits,children,records,matched,issues,notes,formulaCaches,formulas,scope,checks,
     explicit:!!formulas&&!plan.edits.length,hit:!!(plan.edits.length||matched||formulas)}
 }
 self.onmessage=async({data})=>{

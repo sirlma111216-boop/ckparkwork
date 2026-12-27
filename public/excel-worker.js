@@ -1,6 +1,6 @@
 'use strict'
 importScripts('vendor/xlsx.full.min.js','excel-classify.js','excel-match.js')
-importScripts('forms-package.js','rel-index.js','rel-tables.js')
+importScripts('forms-package.js','rel-index.js','rel-tables.js','day-bank.js','day-sales.js','day-ledgers.js','day-approval.js','day-payroll.js','day-facts.js')
 
 // File bytes and extracted rows stay in this dedicated worker. Return only fixed
 // classifications, dates, counts, sheet locations and row/column coordinates.
@@ -85,6 +85,10 @@ async function scan({file,ym,path}){
       meta.relations={links:[],keys:[],limited:true}
     }
   }
+  if(meta.relations){
+    meta.relations.audit=DayFacts.index(wb,meta)
+    meta.relations.payroll=DayPayroll.scan(wb)
+  }
   if(['monthly','ledger','report'].includes(meta.kind))meta.flowMonths=flowMonths(wb,meta.kind,meta.g)
   return {...meta,hash,sheets:wb.SheetNames.length}
 }
@@ -112,14 +116,45 @@ async function match({files,ym}){
   }
   return result
 }
+// A single reader processes many statements for the same ledger during one
+// close. Reuse its parsed workbook only while its byte digest still matches.
+const dayBooks=new Map()
 self.onmessage=async e=>{
   try {
+    if(e.data.action==='day'){
+      const job=e.data
+      const {wb}=await read(job.file,false)
+      let ledger
+      if(job.ledger){
+        const cached=dayBooks.get(job.g)
+        if(job.ledgerHash&&cached?.hash===job.ledgerHash)ledger=cached.wb
+        else{
+          ledger=(await read(job.ledger,false)).wb
+          if(job.ledgerHash)dayBooks.set(job.g,{hash:job.ledgerHash,wb:ledger})
+        }
+      }
+      const peer=job.peer?(await read(job.peer,false)).wb:null
+      if(job.k==='feeTotal'&&peer){
+        self.FormDrivers||=Object.create(null)
+        importScripts('forms-fees.js')
+      }
+      if(job.g===2&&['cash','receipt','bank'].includes(job.k))importScripts('flow-office.js')
+      const data=DayFacts.verify(job,wb,ledger,peer)
+      if(job.payMonth){
+        self.FormDrivers||=Object.create(null)
+        importScripts('forms-pay.js')
+        const refs=[]
+        for(const file of job.taxFiles)refs.push((await read(file,false)).wb)
+        DayPayroll.check(data,wb,refs,job.payMonth,job.day)
+      }
+      return self.postMessage({data})
+    }
     if(e.data.action==='period'){
       importScripts('flow-audit.js','flow-sites.js','flow-statement.js','flow-source.js','flow-office.js')
       const {wb}=await read(e.data.file,false)
       const {kind,g}=e.data
       if(g===2&&['cash','receipt','bank'].includes(kind))return self.postMessage({data:FlowOffice.evidence(wb,kind)})
-      const records=FlowAudit.inspect(wb,kind,g)
+      const records=FlowAudit.inspect(wb,kind,g,e.data.checkDay)
       if(g===2&&kind==='ledger'&&records.length&&e.data.prior&&records[0].issues.includes('계좌별 기초 잔액 합계 불일치')){
         // Keep individual account identities inside the worker. Only compare
         // two adjacent books from the same linked folder and the same site.
@@ -129,10 +164,10 @@ self.onmessage=async e=>{
         if(prev?.date.startsWith(date.toISOString().slice(0,7)))FlowStatement.carry(prev,first)
       }
       if(g===2&&['ledger','report'].includes(kind))FlowOffice.attach(wb,kind,records)
-      if(g===2&&e.data.checkDay){
+      if(e.data.checkDay){
         const day=e.data.checkDay
-        const rec=records.find(t=>t.date===(kind==='monthly'?day.slice(0,7):day))
-        if(rec)rec.dayStamp=await FlowAudit.dayStamp(wb,kind,day)
+        const rec=records.find(t=>t.date===(kind==='monthly'||g!==2?day.slice(0,7):day))
+        if(rec)rec.dayStamp=await FlowAudit.dayStamp(wb,kind,day,g)
       }
       return self.postMessage({data:records})
     }

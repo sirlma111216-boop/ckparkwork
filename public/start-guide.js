@@ -11,8 +11,8 @@ const StartGuide=(()=>{
   const folderState=()=>ExcelFolder.state()
   const books=(k,ym=selected.slice(0,7),g=site())=>[...ExcelLinks.rows.values()].filter(r=>
     r.k===k&&r.g===g&&r.handle&&!r.missing&&NextBooks.belongs(r,ym))
-  function chosen(list=books('ledger')){
-    const row=list.length===1?list[0]:list.find(r=>r.id===choices.get(key()))
+  function chosen(list=books('ledger'),g=site()){
+    const row=list.length===1?list[0]:list.find(r=>r.id===choices.get(g+':'+selected.slice(0,7)))
     return row&&live(row)?row:null
   }
   function view(){
@@ -101,14 +101,14 @@ const StartGuide=(()=>{
       ready?(ExcelLinks.indexing?'이달 장부를 찾고 있습니다.':list.some(r=>r.error)?'열기 제한이 있습니다. 파일 보기에서 원인을 확인하세요.':list.length?'아래 파일 경로를 확인하세요.':'이달 장부를 찾지 못했습니다. 파일 위치와 귀속월을 확인하세요.'):'폴더를 연결한 뒤 작성일과 사업장을 확인하세요.'
     const prep=links.filter(x=>x.template&&!ExcelLinks.indexing).map(x=>action(x.k==='monthly'?+ym.slice(5)+'월 장부 만들기':+ym.slice(5)+'월 보고서 만들기',`StartGuide.create('${x.k}')`,'',locked)).join('')
     const linked=links.filter(x=>x.row).map(x=>action(x.k==='report'?'보고서 열기':'월간 내역 열기',`StartGuide.launch('${x.k}')`,'',locked)).join('')
-    const verification='작성 창 하단의 ‘PC 저장 완료’를 확인하세요. '+(g===2?'‘연관 문서’에서 금액을 확인하고, 일일보고서를 직접 전송한 뒤 루틴을 체크하세요.':'합계와 잔액을 확인한 뒤 일일 루틴을 체크하세요.')
+    const verification='작성 창 하단의 ‘PC 저장 완료’를 확인하세요. '+(g===2?'‘연관 문서’에서 금액을 확인하고, 일일보고서를 직접 전송한 뒤 루틴을 체크하세요.':'월 시트에 전월 거래가 남아 있다면 먼저 ‘전월 복사 내역 확인’을 누르세요. 하루 마감에서 해당 날짜의 입출금과 잔액을 확인하세요.')
     const content='<ol>'+step('업무 폴더 연결',folderText+
       (s.warning?'<span class="sg-note sg-warn">'+esc(s.warning)+'</span>':'')+
       (feedback?'<span class="sg-note" role="status">'+esc(feedback)+'</span>':''),folder)+
       step(heading+' 경리일보',summary+select+problems+(prep?'<span class="sg-note">입력 전, 지난달 양식으로 이번 달 파일을 만들 수 있습니다.</span>':'')+
        (group<=0?'<span class="sg-note">상단에서 사업장을 고르면 해당 장부로 바뀝니다.</span>':''),launch+prep)+
       step('저장과 전송 확인',verification+'<span id="sg-status" role="status"></span>',linked)+
-      step('결재와 하루 마감','과장·이사장 결재는 실제로 받은 단계까지만 기록하세요. 아래 일일 루틴을 마친 뒤 ‘하루 마감’에서 미처리 업무와 병원 장부를 확인하세요.',
+      step('결재와 하루 마감','실제로 결재가 끝난 단계까지만 기록하세요. ‘하루 마감’에서 세 사업장의 미처리 업무, 장부와 연관 문서를 함께 확인하세요.',
         action('결재 보기','openApprovalQueue()')+action('하루 마감 점검','DayClose.open()'))+
       '</ol>'+(ready?`<div class="sg-month">월말에만 사용 ${action(+ym.slice(5)+'월 마감',"PeriodDesk.open('"+ym+"')")}</div>`:'')
     if(rendered.get(box)!==content){

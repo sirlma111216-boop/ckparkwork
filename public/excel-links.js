@@ -125,7 +125,7 @@ const ExcelLinks=(()=>{
     const before=r.hash
     try{
       const file=await r.handle.getFile()
-      if(!force&&r.checked&&(r.relations||r.error)&&r.at===file.lastModified&&r.size===file.size&&(!r.error||r.skip&&r.problemCode)&&
+      if(!force&&r.checked&&(r.relations?.audit||r.error)&&r.at===file.lastModified&&r.size===file.size&&(!r.error||r.skip&&r.problemCode)&&
         (!['monthly','ledger','report'].includes(r.k)||r.flowMonths||r.skip))return false
       Object.assign(r,stamp(file),{skip:false})
       if(file.size>33554432)throw Object.assign(Error('32MB 초과 · Excel에서 확인'),{code:'large'})

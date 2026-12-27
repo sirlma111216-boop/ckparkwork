@@ -72,5 +72,13 @@ const SheetStore=(()=>{
       worker.postMessage(input)
     })
   }
-  return {records,get,commit,load,clear,run}
+  async function prefix(name){
+    const db=await database()
+    return new Promise((resolve,reject)=>{
+      const req=db.transaction('files').objectStore('files').getAll(IDBKeyRange.bound(name,name+'\uffff'))
+      req.onsuccess=()=>resolve(req.result)
+      req.onerror=()=>reject(req.error)
+    })
+  }
+  return {records,get,commit,load,clear,run,prefix}
 })()

@@ -58,8 +58,15 @@ run(async({p,file,valid,writes,tab,width})=>{
     assert.deepEqual(await snapshot(),[amount,target],await p.innerText('#rel-open'))
   }
   const id=await open()
+  async function audit(){
+    return p.evaluate(async day=>(await DayRelations.audit(day,[],()=>{},()=>false))
+      .map(b=>({id:b.src?.id,issues:b.issues,notes:b.notes})),day)
+  }
   assert.deepEqual(await snapshot(),[15000,15000])
   await change(18500)
+  const saved=await audit()
+  assert.equal(saved.length,2)
+  assert.ok(saved.every(r=>!r.issues.length&&r.notes.includes('저장한 연동값 1칸 일치')))
   await p.click('#rel-open')
   assert.match(await p.innerText('#rel-detail'),/1칸 반영/)
   assert.match(await p.innerText('#rel-detail'),/정산!D2/)
@@ -95,6 +102,8 @@ run(async({p,file,valid,writes,tab,width})=>{
     await w.write(blob)
     await w.close()
   },id)
+  const mismatch=(await audit()).find(r=>r.id===id)
+  assert.match(mismatch.issues.join(' '),/다른 칸 1개 · D2/)
   await change(23600,34500)
   await p.click('#rel-open')
   assert.match(await p.innerText('#rel-detail'),/반영 보류/)
