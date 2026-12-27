@@ -148,6 +148,7 @@ const FormStudio=(()=>{
   }
   function loading(msg){
     if($('fs-status'))$('fs-status').textContent=msg
+    if($('fs-start'))$('fs-start').textContent='준비 중…'
     dialog().querySelectorAll('button,input,select').forEach(x=>x.disabled=true)
   }
   async function addFiles(files,source){
@@ -186,7 +187,7 @@ const FormStudio=(()=>{
     if(s.references.length>12)return alert('참고 자료는 12개 이내로 선택하세요.')
     const conflicts=[s.targetRecord,...s.references].filter(r=>s.g&&r.siteHint&&r.siteHint!==s.g)
     if(conflicts.length&&!confirm('파일에서 추정한 사업장이 '+groups[s.g]+'과 다릅니다.\n'+conflicts.map(r=>groups[r.siteHint]+' 추정 · '+r.name).join('\n')+'\n같은 사업장 자료가 맞는지 확인하셨나요?'))return
-    s.busy=true;loading('양식과 자료를 읽어 입력 위치를 찾는 중입니다…')
+    s.busy=true;loading(s.day+' 양식을 여는 중입니다. 완료되면 원본 화면으로 이동합니다.')
     try{
       const target=await local(s.targetRecord),refs=[],seen=new Set([target.hash])
       for(const ref of s.references){

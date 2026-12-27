@@ -22,6 +22,7 @@ const ExcelFolder=(()=>{
     }))
   }
   function update(){
+    if(typeof StartGuide!=='undefined')StartGuide.update()
     const slot=$('xf-panel')
     if(slot){
       const message=$('xl-index-progress')
@@ -31,6 +32,7 @@ const ExcelFolder=(()=>{
   }
   function status(msg){
     progress=msg
+    if(typeof StartGuide!=='undefined')StartGuide.update()
     if($('xf-status'))$('xf-status').textContent=msg
   }
   async function allowed(handle){
@@ -84,6 +86,7 @@ const ExcelFolder=(()=>{
       <button class="${folder?'xl-outline':'primary'}" id="xf-open" onclick="ExcelFolder.open()" ${disabled}>${folder?'폴더 변경':'업무 폴더 전체 등록'}</button>
       ${folder?`<button id="xf-forget" onclick="ExcelFolder.forget()" ${disabled}>연결 해제</button>`:`<button class="xl-outline" id="xf-files" onclick="ExcelLinks.pick()" ${disabled}>파일 바로 연결</button>`}</div></div>
       <small>원본과 파일명은 회사 PC에만 보관합니다. 연결한 파일에 입력을 자동 저장하고 변경 전 사본을 백업합니다.</small>
+      <button type="button" class="xl-outline" onclick="StartGuide.show()">오늘 실행 · 처음 사용 길잡이로 이동 ›</button>
       <small id="xf-status" role="status">${esc(progress)}</small>
       ${warning?`<small class="xl-warn" role="status">${esc(warning)}</small>`:''}
       <div id="xl-index-progress">${esc(ExcelLinks.notice||'')}</div>
@@ -120,7 +123,7 @@ const ExcelFolder=(()=>{
       if(e.name!=='AbortError')alert('폴더를 연결하지 못했습니다. 업무 폴더를 선택하고 읽기·쓰기 권한을 확인하세요.')
       return
     }
-    await rescan(handle)
+    return rescan(handle)
   }
   async function resume(){
     const h=folder
@@ -138,7 +141,7 @@ const ExcelFolder=(()=>{
   }
   async function refresh(){
     const h=await resume()
-    if(h)await rescan(h)
+    if(h)return rescan(h)
   }
   async function rescan(h){
     await ready
@@ -339,5 +342,6 @@ const ExcelFolder=(()=>{
       catch{alert('연결한 파일을 열 수 없습니다. 파일 위치와 접근 권한을 확인하세요.')}
     })
   }
-  return {panel,issues,open,browse,forget,refresh,root,rescan}
+  const state=()=>({name:folder?.name,permitted,initializing,warning,progress,busy:!!pending||changing})
+  return {panel,issues,open,browse,forget,refresh,root,rescan,state}
 })()

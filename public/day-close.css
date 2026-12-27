@@ -1,0 +1,40 @@
+#day-close{width:100%;max-width:1140px;margin:auto;padding:0 clamp(12px,2.8vw,32px) 32px;font-size:15px;color:#1b354d;word-break:keep-all}
+#day-close .dc-head{position:sticky;top:0;z-index:1;padding:17px 0 12px;background:#f5f7fb}
+#day-close button{min-height:42px;color:#08685c;border:1px solid #ccddd9;background:white}
+#day-close button:hover{background:#e6f4f1}
+#day-close button.primary{background:#106b61;color:white}
+#day-close p,#day-close small,#dc-log{font-size:14px;color:#516681;margin:5px 0;line-height:1.55}
+#dc-state{background:#deefe9;color:#0f655a;font-weight:700;border-radius:10px;padding:12px 16px;margin:0 0 15px}
+#dc-state.dc-attention,#day-close p.dc-warn{color:#874314;background:#fff3dc}
+#day-close p.dc-warn{padding:6px 10px;border-radius:7px}
+#day-close .dc-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:15px;align-items:start}
+#day-close section,#day-close .dc-foot{background:white;border:1px solid #dce6ef;border-radius:14px;padding:18px;min-width:0}
+#day-close .dc-foot{margin-bottom:14px;padding:10px 16px}
+#day-close .dc-foot p{margin:0}
+#day-close .dc-foot small{margin:1px 0}
+#day-close .dc-foot .grow{flex-basis:250px}
+#dc-log:not(:empty){display:block;color:#08665b;font-weight:600}
+#day-close details,#day-close .dc-none{padding:4px 0}
+#day-close summary{padding:10px 0}
+#day-close summary b{margin-left:8px;font-weight:600;color:#0e6d60;font-size:14px}
+#day-close .dc-none{padding:11px 0;color:#52667c;border-bottom:1px solid #e3ebf1}
+#day-close button.dc-task{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;text-align:left;border:none;color:#1b354d;font-weight:400;overflow-wrap:anywhere}
+#day-close button.dc-task span:last-child{font-weight:700;color:#0c715d}
+#day-close button.dc-task small{margin:2px 0;font-size:13px}
+#day-close .dc-done strong{text-decoration:line-through;color:#53687f}
+#day-close .dc-book{border-top:1px solid #e0eaf1;padding:11px 0 9px;font-variant-numeric:tabular-nums}
+#day-close .dc-book button{padding:4px 9px;border:0}
+#day-close .dc-book .bar{margin-bottom:3px}
+#dc-folder,#dc-approval{margin-top:10px}
+@media(max-width:820px){
+  #day-close .dc-grid{grid-template-columns:minmax(0,1fr);gap:12px}
+  #day-close section,#day-close .dc-foot{padding:13px}
+  #day-close button{min-height:44px}
+  #day-close .dc-head{padding-top:10px;gap:5px}
+  #day-close .dc-head button{font-size:14px;padding-inline:7px}
+  #day-close .dc-head h2{font-size:18px}
+  #day-close .dc-head small{font-size:12px}
+}
+@media(max-width:370px){
+  #day-close .dc-head .grow{flex-basis:100%}
+}

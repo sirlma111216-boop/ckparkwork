@@ -28,6 +28,101 @@ const SheetGuide=(()=>{
     }
     return ''
   }
+  // Match the account keys used by FormDrivers.ledger.accounts. A blank
+  // A-cell belongs to a previous line only inside a real monthly merge.
+  function assess(v){
+    const {g,p}=v,m=g.model,{code,g:site}=g.input,hospital=site===2
+    if(code!=='ledger'||![1,2,3].includes(site)||v.readonly||p.preview||m.staleMonth||p.sheet!==m.sheet)return []
+    const funds=m.sections.find(s=>s.title==='계정별 자금 현황')
+    if(!funds)return []
+    const rows=role=>m.rowGroups?.find(h=>h.role===role)?.rows||[]
+    const clean=s=>String(s??'').replace(/\s+/g,'')
+    const key=s=>hospital?clean(s).split('(')[0]:clean(s).replace(/은행|[()]/g,'')
+    const accounts=new Map(),anchors=new Map()
+    let first,changedLabels=false
+    for(const [label,opening,income,expense] of funds.rows){
+      if(!income?.addr||!expense?.addr||!opening?.addr)continue
+      const a='A'+opening.addr.slice(1),name=clean(label),tag=key(name)
+      if(!tag||/합계|총계|예금계|가용현금/.test(tag))continue
+      first||={income:income.addr,expense:expense.addr}
+      if(v.change(a)||p.cells[a]?.f)changedLabels=true
+      accounts.set(tag,accounts.has(tag)?null:{name,label,tag,income:income.addr,expense:expense.addr})
+    }
+    if(!first)return []
+    if(!hospital)for(const {s,e} of p.merges||[]){
+      if(s.c!==0||e.c>1||s.r===e.r||s.r<13)continue
+      for(let i=s.r+1;i<=Math.min(e.r+1,350);i++)anchors.set(i,'A'+(s.r+1))
+    }
+    const options=[...accounts.values()].filter(Boolean).map(h=>({label:h.label,value:hospital?h.tag:h.name}))
+    // Recalculation can change the upper amounts. Only use issues from the
+    // current calculation, never infer an allocation from yesterday's totals.
+    const issues=g.needsRefresh?[]:m.issues||[],direct=[],prior=[],checks=[]
+    const manual=a=>v.change(a)?.source==='직접 입력'
+    for(const [role,title] of [['income','수입'],['expense','지출']]){
+      const side=issues.filter(s=>s.includes(title)&&/상단|계정 합계|계정별 합계|계정별 (수입|지출) 합계|기존 값이나 직접 입력/.test(s))
+      const seen=new Set()
+      for(const r of rows(role)){
+        const a=anchors.get(r)||'A'+r,b=(hospital?'G':'S')+r
+        if(!Number(v.field(b).value)||seen.has(a))continue
+        const touched=manual(a)||manual(b)||!hospital&&manual('C'+r)
+        if(!touched&&!side.length)continue
+        const name=clean(v.field(a).value),account=accounts.get(key(name))
+        if(account&&(!hospital||name===account.name||name===account.tag))continue
+        seen.add(a)
+        const merged=anchors.has(r)
+        const why=merged?'여러 행이 공유하는 계좌입니다. 해당 구역을 먼저 확인하세요.':
+          '금액은 명세에 포함되지만 자금 현황에서 빠질 수 있습니다.'
+        ;(touched?direct:prior).push({addr:a,title:title+' '+r+'행 · 계좌 '+(name?'불일치':'미지정'),why,
+          options:merged||changedLabels||v.field(a).locked?[]:options})
+      }
+      if(side.length){
+        const manualCell=side.find(s=>/^[EFKO]\d+의 기존 값/.test(s))
+        const addr=manualCell?.match(/^[EFKO]\d+/)[0]||first[role]
+        const mismatch=side.find(s=>s.includes('합계가 다릅니다'))
+        const transfer=side.find(s=>s.includes('예금대체'))
+        // A reported missing bank above already points at the precise cell.
+        if(mismatch||transfer||side.some(x=>!x.includes('계정을 확인하세요.')))
+          checks.push({addr,title:'자금 현황 · '+title+(mismatch?' 합계 차이':' 확인'),why:manualCell||transfer||mismatch||side[0]})
+      }
+    }
+    if(issues.some(s=>s.startsWith('계좌 간 이체 입금'))){
+      const r=rows('moveIn')[0]||rows('moveOut')[0]
+      if(r)checks.unshift({addr:'G'+r,title:'예금대체 금액 차이',why:'계좌 간 이체 입금과 출금 합계를 맞춰 주세요.'})
+    }
+    return [...direct,...prior,...checks]
+  }
+  function checkAccounts(v){
+    const box=$('sh-account')
+    if(!box)return
+    const warnings=assess(v),first=warnings[0]
+    v.accountFlags=new Set(warnings.map(w=>w.addr))
+    box.hidden=!first
+    if(!first){box.replaceChildren();return}
+    const {addr,title,why,options=[]}=first
+    const more=warnings.length>1?' 외 '+(warnings.length-1)+'건':''
+    box.innerHTML=`<div><strong>${esc(title+more)}</strong> ${esc(why)}</div>
+      <button type="button" data-go-account>${esc(addr)}로 이동</button>
+      ${options.length?`<select aria-label="${esc(addr)} 계좌 선택"><option value="">계좌 선택</option>
+        ${options.map(({label},i)=>`<option value="${i}">${esc(label)}</option>`).join('')}</select>
+        <button type="button" data-apply-account disabled>계좌 적용</button>`:''}`
+    const valid=()=>!v.g.working&&v.commit()&&box.isConnected&&assess(v)[0]?.addr===addr
+    box.querySelector('[data-go-account]').onclick=()=>{
+      if(!valid())return
+      v.go(addr)
+    }
+    if(!options.length)return
+    const picker=box.querySelector('select'),apply=box.querySelector('[data-apply-account]')
+    picker.onchange=()=>apply.disabled=picker.value===''
+    apply.onclick=()=>{
+      if(!valid()||!apply.isConnected||picker.value==='')return
+      try{
+        const {value}=options[Number(picker.value)]
+        const edit=v.parse(addr,value)
+        v.go(addr)
+        v.record([edit])
+      }catch(e){v.info(e.message)}
+    }
+  }
   function explain(v,a){
     const {p,g}=v,input=g.input,item=p.cells[a]||{},c=v.field(a),meta=v.entries.get(g.key(c))
     const col=a.replace(/\d+$/,''),row=+a.slice(col.length),value=k=>text(p.cells[k]?.v)
@@ -113,6 +208,7 @@ const SheetGuide=(()=>{
       why=site?'거래 날짜와 계좌, 내역, 금액을 같은 행에 입력합니다.':
         hospital?role==='income'?'같은 행에 계좌 구분, 수입 내역과 금액을 입력하세요. 병원비와 간병비는 각각 한 행에 적습니다.':
         '계좌 구분, 과목, 업체명, 내역, 금액을 한 행에 적습니다.':'연결된 경리일보에서 자동 반영되는 금액은 먼저 원장을 확인하세요.'
+      if(ledger&&col==='A')why+=' 위 자금 현황에 있는 계좌 구분을 적으세요. 계좌번호는 쓰지 않습니다.'
     }else if(meta?.reason&&meta.suggest!==undefined)why='추천 근거 · '+concise(meta.reason)+'입니다. 현재 값과 비교한 뒤 입력하세요.'
     else if(c.type==='date')why='연도, 월, 일을 2027-01-04처럼 입력하세요.'
     else if(c.type==='time')why='시간은 09:30처럼 입력하세요.'
@@ -152,5 +248,5 @@ const SheetGuide=(()=>{
     }
     $('coach-close').onclick=()=>{box.hidden=true;v.win.focus({preventScroll:true})}
   }
-  return {show,refs,explain}
+  return {show,refs,explain,assess,checkAccounts}
 })()

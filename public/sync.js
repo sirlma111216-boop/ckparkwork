@@ -53,7 +53,7 @@ function display(data) {
     ExcelLinks.start()
   }
   ManualSync.notify()
-  indicate('동기화 완료','ok')
+  indicate('일정 동기화 완료','ok')
   bar.hidden = true
 }
 
@@ -136,7 +136,7 @@ async function flush(){
     }
     if(!dirty){
       bar.hidden=true
-      indicate('동기화 완료','ok')
+      indicate('일정 동기화 완료','ok')
       ManualSync.notify()
     }
   } catch(e) {
@@ -195,7 +195,7 @@ async function refresh(){
     const result=await request('GET',{'X-Version':String(v)})
     if(saving||dirty||$('modal').open||$('writer').open||window.excelBusy||v!==version)return
     if(result.version!==v)display(result)
-    else {indicate('동기화 완료','ok');bar.hidden=true}
+    else {indicate('일정 동기화 완료','ok');bar.hidden=true}
   } catch(e){
     if(saving||dirty)return
     if(!version)gate('자료를 불러오지 못했습니다. 인터넷 연결을 확인한 후 다시 시도하세요.')

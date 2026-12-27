@@ -351,5 +351,33 @@
     }
     return records
   }
-  self.FlowAudit={inspect}
+  // A later working day legitimately changes the whole workbook. Compare
+  // only the chosen day's cells on reopening a saved close-out check.
+  async function dayStamp(wb,k,day){
+    const old=!!wb.Workbook?.WBProps?.date1904,parts=[]
+    for(const [i,name] of wb.SheetNames.entries()){
+      const s=wb.Sheets[name]
+      if(!s||wb.Workbook?.Sheets?.[i]?.Hidden)continue
+      let rows
+      if(k==='monthly'){
+        const part=monthlyPart(s,name,old)
+        if(!part||part.date!==day.slice(0,7))continue
+        const {b,field}=part,income=field==='income'
+        rows=new Set()
+        for(let r=b.first;r<b.end;r++){
+          if(dayOf(s[(income?'A':'B')+r]?.v,old)!==day)continue
+          rows.add(r)
+          if(income&&r+1<b.end&&!dayOf(s['A'+(r+1)]?.v,old))rows.add(r+1)
+        }
+        if(!rows.size)continue
+      }else if(dayOf(s[k==='report'?'E5':'D3']?.v,old)!==day)continue
+      const cells=Object.keys(s).filter(a=>/^[A-Z]+\d+$/.test(a)&&!blank(s[a])&&
+        (!rows||rows.has(parseInt(a.replace(/^[A-Z]+/,''),10))))
+      parts.push([name,cells.sort().map(a=>[a,s[a].t,s[a].f,s[a].v])])
+    }
+    if(!parts.length||k!=='monthly'&&parts.length!==1)return
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(parts)))
+    return Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')
+  }
+  self.FlowAudit={inspect,dayStamp}
 })()

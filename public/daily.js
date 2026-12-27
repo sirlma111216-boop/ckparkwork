@@ -88,11 +88,11 @@ function dailyView(d, filteredHTML) {
   }
   const shared = siteTaskList(0)
   const priority = `<section class="day-priority day-card">
+    ${typeof StartGuide==='undefined'?'':StartGuide.view()}
     <div class="day-title"><h3>먼저 처리할 일</h3>
       <span>일일 루틴 ${daily.length - routines.length} / ${daily.length} 완료</span>
     </div>
     ${routines.length ? routines.map(routineLine).join('') : '<p>'+(daily.length ? '일일 루틴을 모두 마쳤습니다.' : '이날 예정된 일일 루틴이 없습니다.')+'</p>'}
-    ${typeof StartGuide==='undefined'?'':StartGuide.view()}
     ${ExcelDesk.reminders(d)}
     ${ManualSync.hint()}
     ${ExcelLinks.dayPanel()}

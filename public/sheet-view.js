@@ -63,11 +63,13 @@ class SheetView {
       p.pictures?`<b>이미지 자료 · ${p.pictures.length}장</b> <span>입력 셀이 없는 문서입니다.</span>`:
       m.historic&&!p.readOnly?`<b>기존 시트 · ${esc(m.sheet)} 조회 중</b><span>날짜 복제와 장부 자동 반영은 꺼져 있습니다.</span><button id="sh-original">현재 시트 직접 편집</button>`:
       p.damaged?'<b>시트 데이터 손상 · 읽기 전용으로 표시합니다.</b>':p.protected?'<b>보호된 시트 · 조회만 가능합니다.</b>':this.readonly?'<b>읽기 전용 · 보호 설정 또는 작성 기준을 확인하세요.</b>':
-      m.copyTo?`<b>${esc(m.copyTo)} 새 시트</b> · 이전 거래는 비우고 작성합니다. <button id="sh-source">기존 ${esc(m.sheet)} 보기</button>`:
+      m.copyTo?`<b>${esc(m.copyTo)} 새 시트</b> · 이전 거래는 비웁니다. <button id="sh-source">기존 ${esc(m.sheet)} 보기</button>
+        ${g.input.code==='ledger'?'입력 전 이전 장부의 마감 잔액과 이월액을 확인하세요.':''}`:
       g.recovery?'<b>외부 변경이 있어 임시 사본으로 열었습니다.</b>':'<span>셀을 눌러 입력 · Enter 아래로 · Tab 오른쪽으로</span>'}
       ${p.entryTab?`<button id="sh-entry">입력표로 이동 · ${esc(p.entryTab)}</button>`:''}
       ${p.limited?'<span>일부 서식은 기본 모양으로 표시됩니다.</span>':''}
       <button type="button" id="sh-help">이 칸 설명</button><span id="sh-hint" role="status"></span></div>
+      <div id="sh-account" role="status" aria-live="polite" hidden></div>
       <div id="sh-coach" role="region" aria-label="선택한 셀 입력 안내" aria-live="polite" hidden></div>
       <div id="sh-rows" aria-label="시트별 입력 항목"></div><dialog id="sh-picker" aria-label="입력 항목 선택"></dialog>
       <div id="sh-window" tabindex="0" role="grid" aria-label="${esc(active)}" aria-rowcount="${p.rowCount}" aria-colcount="${p.colCount}"><div id="sh-canvas">
@@ -155,6 +157,7 @@ class SheetView {
     this.addr=pos?.addr||'A1'
     this.rows.mount()
     this.rows.highlight()
+    SheetGuide.checkAccounts(this)
     this.layout()
     this.mode(!!this.tools)
     if(!this.tools){
@@ -334,7 +337,7 @@ class SheetView {
         }
         if(k>c+1)spill='overflow:visible;--spill:'+Math.max(0,this.x[k]-this.x[c]-6)+'px;'
       }
-      const cls=`sh-cell${spill?' sh-spill':''}${right?' sh-right':''}${value?.stale?' sh-stale':''}${value?.note?' sh-note':''}${addr===this.addr?' sh-focus':''}${change&&change.source==='직접 입력'?' sh-changed':''}`
+      const cls=`sh-cell${spill?' sh-spill':''}${right?' sh-right':''}${value?.stale?' sh-stale':''}${value?.note?' sh-note':''}${addr===this.addr?' sh-focus':''}${change&&change.source==='직접 입력'?' sh-changed':''}${this.accountFlags?.has(addr)?' sh-account-error':''}`
       const align=style.includes('vertical-align:top')?'start':style.includes('vertical-align:middle')?'center':'end'
       parts.push(`<div role="gridcell" data-addr="${addr}" aria-label="셀 ${addr}" title="${esc(tip||label)}" class="${cls}" style="${this.box(r,c,end)}align-items:${align};${spill}${esc(style)}"><span>${esc(label)}</span></div>`)
     }
@@ -439,6 +442,7 @@ class SheetView {
     g.needsRefresh=true
     g.auto?.changed()
     g.status()
+    SheetGuide.checkAccounts(this)
     this.draw()
     clearTimeout(g.timer)
     g.timer=setTimeout(()=>{
@@ -460,6 +464,7 @@ class SheetView {
         this.needsPaint=true
         this.rows.mount()
         this.rows.highlight()
+        SheetGuide.checkAccounts(this)
         this.layout()
         this.draw()
       }

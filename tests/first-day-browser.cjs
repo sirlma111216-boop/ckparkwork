@@ -1,0 +1,43 @@
+// Exercise the same visible guide on a new PC, on a lost permission and on a phone.
+'use strict'
+const assert=require('node:assert/strict')
+const run=require('./excel-browser.cjs')
+run(async({p,valid,writes,tab,width})=>{
+  const button=name=>p.getByRole('button',{name,exact:true})
+  const guide=()=>p.getByText('처음 사용 길잡이',{exact:true}).click()
+  await p.evaluate(()=>{
+    let attempt=0
+    window.showDirectoryPicker=async()=>{
+      if(!attempt++)throw new DOMException('cancelled','AbortError')
+      return (await navigator.storage.getDirectory()).getDirectoryHandle('테스트 업무',{create:true})
+    }
+  })
+  await tab(0)
+  await guide()
+  await button('폴더 연결').click()
+  await p.getByText(/폴더 선택을 완료하지/).waitFor()
+  await button('폴더 연결').click()
+  await p.getByText(/이달 장부를 찾지 못했습니다/).waitFor()
+  assert.equal(await button('경리일보 열기').count(),0)
+  await button('새로고침').click()
+  await valid()
+  await button('결재 보기').click()
+  await button('오늘 실행으로').click()
+  await button('하루 마감').click()
+  const dlg=p.getByRole('dialog',{name:/하루 마감 점검/})
+  await dlg.getByText(/확인할 장부 3개/).waitFor()
+  await button('점검 기록 저장').click()
+  await dlg.getByText(/점검 기록 저장됨/).waitFor()
+  await valid()
+  await p.reload()
+  await button('하루 마감').click()
+  await dlg.getByText(/직전 기록.*확인 필요/).waitFor()
+  assert.equal(await dlg.getByText(/하루 점검 완료/).count(),0)
+  await p.keyboard.press('Escape')
+  await p.evaluate(()=>{delete window.showDirectoryPicker})
+  await tab(0)
+  await p.getByText(/원본 자동 저장은 회사 PC/).waitFor()
+  await valid()
+  assert.equal(writes(),0)
+  console.log('PASS first-day guide, cancelled picker, empty directory, incomplete check and local persistence',width)
+},[1366,390,320]).catch(e=>{console.error(e);process.exitCode=1})

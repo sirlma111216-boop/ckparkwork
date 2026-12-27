@@ -1,5 +1,5 @@
-#start-guide{margin-top:12px;padding:0;background:#f1f7f7;border:1px solid #cfe3e0;border-radius:12px;color:#1c3c49;overflow-wrap:anywhere}
-#start-guide summary{display:flex;align-items:center;gap:10px;padding:10px 14px;min-height:44px;font-size:14px;color:#12665e;list-style:none}
+#start-guide{margin:0;padding:0;background:#f1f7f7;border:1px solid #cfe3e0;border-radius:12px;color:#1c3c49;overflow-wrap:anywhere}
+#start-guide summary{display:flex;align-items:center;gap:10px;padding:10px 110px 10px 14px;min-height:44px;font-size:14px;color:#12665e;list-style:none}
 #start-guide summary::-webkit-details-marker{display:none}
 #start-guide summary span{font-size:13px;font-weight:400;color:#456570}
 #start-guide summary::after{content:'펼치기 ⌄';margin-left:auto;flex-shrink:0;font-size:13px}
@@ -21,7 +21,33 @@
   #sg-steps button{min-height:44px}
 }
 @media(max-width:500px){
-  #start-guide summary span{display:none}
+  #start-guide summary{flex-wrap:wrap;gap:1px 5px;padding:9px 102px 9px 10px}
+  #start-guide summary span{order:3;width:100%;font-size:12px}
+  #start-guide summary::after{font-size:12px}
+  .sg-header .sg-close-day{padding-inline:8px}
+  #sg-steps button{padding-inline:9px}
   #sg-steps ol{padding:0 9px}
   #sg-steps select{font-size:16px}
+}
+.sg-header{position:relative;margin-bottom:14px}
+.sg-header .sg-close-day{position:absolute;right:5px;top:5px;background:#fff;border:1px solid #bad9d6;color:#116959;padding:6px 12px;min-height:34px;font-size:14px}
+.sg-header .sg-close-day:hover,#sg-steps button:not(.primary):hover{background:#ddefeb}
+#start-guide summary{cursor:pointer;min-height:48px}
+#start-guide summary strong{flex-shrink:0}
+#sg-steps .sg-actions{max-width:300px}
+.sg-link,.sg-note{display:block}
+.sg-link{color:#116459;font-weight:600}
+.sg-warn{color:#9a420c}
+.sg-month{padding:0 9px 6px;font-size:13px;color:#486472;text-align:right}
+.sg-month button{margin-left:6px;background:#fff}
+#sg-steps button:disabled{opacity:.55;cursor:wait}
+#day-desk .sg-header+ .day-title h3{margin:4px 0}
+#stage-hint,.approval-help{background:#f0f6f7;border-radius:8px;padding:8px 12px;color:#344d64;word-break:keep-all}
+#stage-hint:empty{display:none}
+.approval-scope button:not(.primary){border:1px solid #dfe7ed}
+@media(max-width:1150px){#sg-steps .sg-actions{max-width:none}}
+@media(max-width:500px){#start-guide summary{min-height:60px}.sg-header .sg-close-day{min-height:44px;top:7px}}
+@media(min-width:801px){
+  #modal #form>.bar:last-child{position:sticky;bottom:-18px;background:#fff;border-top:1px solid #e4eaf1;padding:10px 0}
+  #modal:has(#form){scroll-padding-bottom:66px}
 }

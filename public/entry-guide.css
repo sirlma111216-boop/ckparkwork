@@ -1,0 +1,29 @@
+/* Keep the original picker available beside the single-transaction form. */
+#writer #sh-picker:has(#eg-form){width:min(530px,95vw);max-height:92dvh}
+#writer #sh-picker [hidden]{display:none!important}
+#sh-picker .sr-tip{padding:8px 10px;background:#f1f5f9;border-radius:7px;line-height:1.55}
+#sh-picker .eg-switch{display:grid;grid-template-columns:1fr 1fr;background:#ecf1f1;padding:4px;gap:4px;border-radius:9px;margin:12px 0}
+#writer #sh-picker .eg-switch button{font-weight:600;background:transparent;color:#546564;border:1px solid transparent;border-radius:6px}
+#writer #sh-picker .eg-switch button[aria-pressed=true]{background:white;border-color:#c9ded7;color:#095d4b;box-shadow:0 1px 3px #142e2912}
+#writer #sh-picker #eg-form{display:block;color:#213e38}
+#sh-picker .eg-day{font-size:14px}
+#sh-picker .eg-day strong{color:#12674f}
+#sh-picker .eg-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;margin:12px 0}
+#sh-picker .eg-fields label{display:grid;gap:5px;min-width:0;margin:0;font-size:13px;font-weight:650}
+#writer #sh-picker .eg-fields :is(input,select){width:100%;box-sizing:border-box;height:41px;font-weight:400;color:#132f2a;padding-inline:10px}
+#writer #sh-picker #eg-amount{font-variant-numeric:tabular-nums;text-align:right}
+#writer #sh-picker #eg-form :is(input,select,button):focus-visible{outline:2px solid #16826c;outline-offset:2px}
+#sh-picker #eg-form details{margin:8px 0;padding:0;border:0}
+#sh-picker #eg-form summary{cursor:pointer;color:#315a53;font-size:13px;font-weight:600;padding:6px 0}
+#sh-picker #eg-form .eg-preview{background:#eef8f4;padding:9px 11px;border-radius:7px;color:#1e584c;margin:0 0 6px;line-height:1.6}
+#sh-picker #eg-error{color:#9d381e;font-weight:650;margin:10px 0}
+#sh-picker #eg-duplicate{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
+#writer #sh-picker #eg-confirm{flex:none;width:17px;height:17px;accent-color:#12674f}
+#sh-picker .eg-actions{display:grid;grid-template-columns:1fr 2fr;gap:10px;margin-top:14px}
+#writer #sh-picker #eg-cancel{background:#fff;border:1px solid #b9cdc6;color:#1b5045;border-radius:6px}
+#writer #sh-picker #eg-submit{min-height:42px;margin:0}
+@media(max-width:480px){
+  #sh-picker .eg-fields{grid-template-columns:minmax(0,1fr);gap:9px}
+  #writer #sh-picker .eg-fields :is(input,select){font-size:16px}
+  #sh-picker .eg-actions{position:sticky;bottom:-12px;padding:8px 0 12px;background:white}
+}

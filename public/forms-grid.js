@@ -120,7 +120,11 @@ class FormGrid {
   }
   status(){
     const el=$('fs-progress')
-    if(el)el.textContent=`${this.edits.size}칸 변경${this.dirty&&!this.auto?' · 미저장':''}`
+    if(el){
+      const prepared=this.model.copyTo?[...this.edits.values()].filter(e=>['잔액 이월','작성일','항목 유지','이전 자료 비움'].includes(e.source)).length:0
+      const count=this.edits.size-prepared
+      el.textContent=(prepared?'새 시트 자동 준비 '+prepared+'칸 · ':'')+(count?count+'칸 변경':'입력 대기')+(this.dirty&&!this.auto?' · 미저장':'')
+    }
     if(this.auto)this.auto.status(this.auto.message)
   }
   changes(m=this.model,edits=[...this.edits.values()]){

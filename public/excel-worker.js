@@ -129,6 +129,11 @@ self.onmessage=async e=>{
         if(prev?.date.startsWith(date.toISOString().slice(0,7)))FlowStatement.carry(prev,first)
       }
       if(g===2&&['ledger','report'].includes(kind))FlowOffice.attach(wb,kind,records)
+      if(g===2&&e.data.checkDay){
+        const day=e.data.checkDay
+        const rec=records.find(t=>t.date===(kind==='monthly'?day.slice(0,7):day))
+        if(rec)rec.dayStamp=await FlowAudit.dayStamp(wb,kind,day)
+      }
       return self.postMessage({data:records})
     }
     if(e.data.action==='closing'){

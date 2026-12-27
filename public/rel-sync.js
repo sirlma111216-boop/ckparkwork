@@ -27,41 +27,64 @@ class RelatedBooks {
     if(!button)return
     const results=[...(this.last?.results||[])]
     const flow=this.grid.flow
-    if(flow?.last){
+    if(flow){
       for(const k of Object.keys(flow.targets)){
         const {row,off,message}=flow.choose(k)
-        if(off)continue
-        const r=flow.last.results?.[k]
+        const r=flow.last?.results?.[k]
         if(r&&r.id===row?.id)results.unshift({...r,k,matched:r.message==='일치 확인'})
-        else if(!row)results.unshift({k,issues:[flow.targets[k]+' · '+message]})
+        else if(!row&&!off)results.unshift({k,issues:[flow.targets[k]+' · '+message]})
+        else results.unshift({k,id:row?.id,message:off?'연결 안 함':flow.busy?'대조 중':flow.last?'반영 결과 미확인':'연결됨 · 입력 대기'})
       }
-      if(flow.last.issues?.length)results.push({id:this.id,issues:flow.last.issues})
+      if(flow.last?.issues?.length)results.push({id:this.id,issues:flow.last.issues})
     }
     const held=results.filter(r=>r.issues?.length).length
     const written=results.filter(r=>r.count).length
     const matched=results.filter(r=>r.matched&&!r.count).length
-    const pending=this.last?.pending
+    const pending=this.last?.pending||flow?.last?.pending
     const detail=held?'확인 '+held+'건':pending?'반영 미완료':written?written+'개 반영':matched?matched+'개 일치':this.last?'추가 변경 없음':'자동 반영'
-    button.textContent='연관 문서 · '+(this.busy?'확인 중…':detail)
+    button.textContent='연관 문서 · '+(this.busy||flow?.busy?'확인 중…':detail)
     button.classList.toggle('late',!!held||!!pending&&!this.busy)
     const modal=$('rel-detail')
     if(!modal?.open)return
     const file=id=>ExcelLinks.rows.get(id)?.path||ExcelLinks.rows.get(id)?.name||'연결 파일'
-    const content=results.map(r=>{
+    const content=results.map((r,i)=>{
       const status=r.message||(r.count?r.count+'칸 반영':r.matched?'일치 확인':'반영 보류')
       const select=r.slot?`<select aria-label="연결 파일 선택" data-slot="${esc(r.slot)}"><option value="">연결할 파일 선택</option>${r.candidates.map(id=>`<option value="${esc(id)}">${esc(file(id))}</option>`).join('')}</select>`:''
-      return `<article><strong>${esc(r.id?file(r.id):SheetPlan.kinds[r.k]||'연관 문서')}</strong><b>${status}</b>
+      const dest=ExcelLinks.rows.get(r.id)
+      const jump=dest?.handle&&!dest.error&&!dest.missing&&dest.id!==this.id?
+        `<button type="button" class="xl-outline" data-open-book="${i}" ${this.busy||flow?.busy||flow?.creating?'disabled':''}>${r.k==='report'?'보고서':r.k==='monthly'?'월간 내역':'연결 파일'} 열기</button>`:''
+      return `<article><strong>${esc(r.id?file(r.id):SheetPlan.kinds[r.k]||'연관 문서')}</strong><b>${esc(status)}</b>
         ${r.from?`<small>${esc(file(r.from))}에서 연결</small>`:''}
         ${r.lines?.length?`<p>${esc(r.lines.join(' · '))}</p>`:''}
-        ${(r.issues||[]).map(s=>`<p class="late">${esc(s)}</p>`).join('')}${select}</article>`
+        ${(r.issues||[]).map(s=>`<p class="late">${esc(s)}</p>`).join('')}${select}${jump}</article>`
     }).join('')
     modal.innerHTML=`<div class="bar"><h3 class="grow">연관 문서 자동 반영</h3><button type="button" id="rel-close">닫기 ×</button></div>
       <p>연결한 폴더에 저장할 때 함께 반영합니다. 업무와 기간, 항목이 일치하는 문서만 수정합니다.</p>
       ${flow?.options()||''}
-      ${flow?'<p>연결 파일은 검산·자동 작성 화면의 연관 장부에서 변경할 수 있습니다.</p>':''}
+      ${flow?`<p>문서를 열면 현재 장부를 닫고 이동합니다. 보고서는 확인 후 직접 전송하세요.</p>
+        <button type="button" class="xl-outline" id="rel-settings">연결 파일 설정</button>
+        ${flow.last?'<button type="button" class="xl-outline" id="rel-reapply">경리일보 다시 반영</button>':''}`:''}
       ${content||`<p>${this.busy?'연관 자료를 대조하고 있습니다.':this.last?'이번 입력으로 변경할 다른 문서를 찾지 못했습니다.':'첫 입력을 저장하면 여기에 결과가 표시됩니다.'}</p>`}
       ${this.last?.jobs?.length?'<button type="button" class="primary" id="rel-retry">보류 건 다시 확인</button>':''}`
     $('rel-close').onclick=()=>modal.close()
+    if(flow){
+      $('rel-settings').onclick=()=>{
+        modal.close()
+        this.grid.view.mode(true)
+        const panel=this.grid.root.querySelector('#flow-panel')
+        const details=panel.querySelector('details')
+        details.open=true
+        panel.scrollIntoView({block:'center'})
+      }
+      if($('rel-reapply'))$('rel-reapply').onclick=()=>flow.retry()
+    }
+    modal.querySelectorAll('[data-open-book]').forEach(el=>el.onclick=async()=>{
+      if(this.busy||flow?.busy||flow?.creating)return
+      const id=results[+el.dataset.openBook].id
+      modal.close()
+      await FormStudio.close()
+      if(!$('writer').open)await ExcelLinks.launch(id,true,false,this.day)
+    })
     flow?.bindOptions(modal)
     modal.querySelectorAll('[data-slot]').forEach(el=>el.onchange=()=>{
       if(el.value){this.prefs[el.dataset.slot]=el.value;this.retry()}

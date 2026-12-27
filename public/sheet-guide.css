@@ -1,3 +1,11 @@
+#sh-account:not([hidden]){display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:none;max-height:21dvh;overflow:auto;padding:7px 13px;background:#fff4dc;color:#783b08;border-block:1px solid #efd09c;line-height:1.5}
+#sh-account>div{flex:1 1 320px;overflow-wrap:anywhere}
+#sh-account strong{margin-right:6px;color:#953c0a}
+#writer #sh-account :is(button,select){background:white;color:#723908;border:1px solid #c59054;border-radius:6px;padding:5px 8px;font:inherit;min-height:31px;max-width:45%}
+#writer #sh-account [data-apply-account]:enabled{background:#834609;color:white}
+#writer #sh-account button:disabled{opacity:.6}
+#writer .sh-cell.sh-account-error{box-shadow:inset 0 0 0 2px #d47210;background:#ffefd2!important}
+@media(max-width:760px){#sh-account:not([hidden]){padding:5px 8px;gap:4px}#writer #sh-account :is(button,select){padding:4px 6px;max-width:38%;min-height:34px}}
 #writer #sh-help{padding:3px 9px;border:1px solid #b2d7cf;border-radius:6px;background:#eef8f5;color:#056253;white-space:nowrap;text-decoration:none}
 #sh-coach:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;max-height:25dvh;overflow:auto;padding:9px 14px;border:solid #badcd4;border-width:1px 0;background:#edf8f5;color:#1c403e;line-height:1.55;flex:none}
 #sh-coach>div:first-child{flex:1;min-width:min(100%,310px)}

@@ -78,6 +78,7 @@ const ExcelLinks=(()=>{
   }
   function progress(text){
     notice=text
+    if(typeof StartGuide!=='undefined')StartGuide.update()
     if($('xl-index-progress'))$('xl-index-progress').textContent=text
     const box=$('xf-issues')
     if(box){
@@ -88,6 +89,7 @@ const ExcelLinks=(()=>{
   function refresh(){
     ManualSync.discover()
     if($('writer')?.open||$('modal')?.open||ExcelInbox.busy||!document.body.classList.contains('ready'))return
+    if(view===0&&typeof StartGuide!=='undefined')StartGuide.update()
     if(view===6&&$('xl-live')&&!$('lk-query')?.value&&document.activeElement!==$('lk-query')){
       $('xl-live').outerHTML=panel()
       if($('xl-month-index'))$('xl-month-index').outerHTML=ExcelDesk.monthIndex()
@@ -169,7 +171,7 @@ const ExcelLinks=(()=>{
       progress(`${total.toLocaleString()}개 연결 · 사용 가능 ${(total-bad).toLocaleString()}개 · 열기 제한 ${bad.toLocaleString()}개`)
     }catch{if(gen===generation)progress('일부 분류 정보를 저장하지 못했습니다. 브라우저 저장 공간과 권한을 확인하세요.')}
     finally{
-      if(gen===generation){indexing=false;last=Date.now();refresh()}
+      if(gen===generation){indexing=false;last=Date.now();refresh();if(typeof StartGuide!=='undefined')StartGuide.update()}
     }
   }
   async function retryErrors(){
@@ -469,5 +471,5 @@ const ExcelLinks=(()=>{
     window.addEventListener('focus',sync)
     document.addEventListener('visibilitychange',sync)
   }
-  return {rows,docs,sources,indexFolder,unlinkFolder,importFiles,pick,describe,problem,problems,retryErrors,connectedPath,read,write,newMonth,newPeriod,openPath,launch,details,detach,panel,search,dayPanel,clear,start,refresh,pin,workerPool,get notice(){return notice}}
+  return {rows,docs,sources,indexFolder,unlinkFolder,importFiles,pick,describe,problem,problems,retryErrors,connectedPath,read,write,newMonth,newPeriod,openPath,launch,details,detach,panel,search,dayPanel,clear,start,refresh,pin,workerPool,get notice(){return notice},get indexing(){return indexing}}
 })()

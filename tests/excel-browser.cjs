@@ -134,7 +134,7 @@ async function main(scenario,widths=[1350,390,320]){
    await tab(0)
    assert.match(await p.innerText('#day-finished'),/입금 대조/)
    await tab(6)
-   await p.locator('.xl-doc').filter({hasText:'통장 입금내역'}).getByRole('button').click()
+   await p.locator('.xl-doc').filter({hasText:'통장 입금내역'}).getByRole('button',{name:/등록됨/}).click()
    await p.click('#xl-delete')
    await p.waitForSelector('#syncStatus[data-state="ok"]')
    assert.equal(Object.keys(state.excel).length,2)

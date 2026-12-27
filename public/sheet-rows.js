@@ -88,12 +88,13 @@ class SheetRows {
     const free=!readOnly&&items.find(x=>x.blank&&!x.day),remaining=items.filter(x=>!x.complete&&!x.partial).length
     const summary=readOnly?'조회용 목록 · '+items.length+'개':checklist?'완료 '+group.count+'건 · 미완료 '+remaining+'건':
       `${inferred?'입력값이 있는 행':'기록'} ${group.count}${inferred?'행':'건'} · ${inferred?'기준 칸이 빈 행':'미입력'} ${remaining}${inferred?'행':'건'}`
-    const panel=this.panel(title,`<p>${esc(v.p.name)} · ${summary}</p>
+    const panel=this.panel(title,`<div id="sr-original"><p>${esc(v.p.name)} · ${summary}</p>
       <div class="sr-filters"><input id="sr-search" type="search" placeholder="항목명 또는 행 번호 찾기" aria-label="항목명 또는 행 번호 찾기">
       <select id="sr-mode" aria-label="표시할 내역">${readOnly?'':`<option value="free">${checklist?'미완료':'미입력'}</option><option value="filled">${checklist?'완료':'입력 내역'}</option>`}${dated?`<option value="day">날짜별</option>`:''}<option value="all">전체</option></select></div>
       ${dated?`<label id="sr-date">${dayOnly?'이 시트의 일자':'기준일'}<input type="date" id="sr-day" value="${esc(day)}"></label>`:''}
+      ${!readOnly&&!checklist?'<p class="sr-tip">이미 있는 항목을 수정할 때는 ‘입력 내역’을 선택하세요. 행을 누르면 원본 셀로 이동하며 ‘이 칸 설명’에서 입력 방법을 볼 수 있습니다.</p>':''}
       ${free?`<button id="sr-new" type="button">＋ ${role==='custom'?'첫 빈 칸':'빈 행에 직접 입력'} · ${esc(free.col)}${free.r}</button>`:''}
-      <div id="sr-list"></div><small>${readOnly?'조회할 원본 셀로 이동합니다.':checklist?'업무를 누르면 해당 날짜의 체크 칸으로 이동합니다.':inferred?'선택한 셀로 이동합니다. 원본의 날짜와 집계 범위를 확인하세요.':'원본 양식의 항목을 고르거나 빈 행에 입력하세요. 항목을 누르면 해당 행만 펼쳐집니다.'}</small>`)
+      <div id="sr-list"></div><small>${readOnly?'조회할 원본 셀로 이동합니다.':checklist?'업무를 누르면 해당 날짜의 체크 칸으로 이동합니다.':inferred?'선택한 셀로 이동합니다. 원본의 날짜와 집계 범위를 확인하세요.':'원본 양식의 항목을 고르거나 빈 행에 입력하세요. 항목을 누르면 해당 행만 펼쳐집니다.'}</small></div>`)
     const jump=item=>{
       panel.close()
       this.shown.add(item.r)
@@ -136,6 +137,7 @@ class SheetRows {
     if(dated)$('sr-day').onchange=render
     search.oninput=mode.onchange=render
     render()
+    if(!readOnly)self.EntryGuide?.mount(this,group,panel)
   }
   configure(){
     const v=this.view,{sheet,legacy}=v.p,existing=this.ranges[sheet]||[]
